@@ -27,7 +27,8 @@ jobs:
           distribution: temurin
           java-version: 21
 
-      - uses: android-actions/setup-android@v3
+      # The runner already has the Android SDK; Gradle downloads any missing platform.
+      - run: echo "sdk.dir=$ANDROID_HOME" > android/local.properties
 
       - run: npm ci
       - run: npm run typecheck
