@@ -15,10 +15,15 @@
     "test": "vitest run",
     "test:e2e": "npm run build && node test/e2e/smoke.mjs && node test/e2e/ai-providers.mjs",
     "dist": "npm run build && electron-builder --win --publish never",
-    "dist:dir": "npm run build && electron-builder --win dir --publish never"
+    "dist:dir": "npm run build && electron-builder --win dir --publish never",
+    "build:android": "vite build --config vite.mobile.config.mts && cap sync android",
+    "android:apk": "npm run build:android && cd android && ./gradlew assembleRelease"
   },
   "devDependencies": {
     "@anthropic-ai/sdk": "^1.23.0",
+    "@capacitor/android": "^9.2.0",
+    "@capacitor/cli": "^9.2.0",
+    "@capacitor/core": "^9.2.0",
     "@tiptap/core": "^3.35.3",
     "@tiptap/extension-highlight": "^3.35.3",
     "@tiptap/extension-image": "^3.35.3",

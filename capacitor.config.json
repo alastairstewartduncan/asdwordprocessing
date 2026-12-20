@@ -1,0 +1,9 @@
+{
+  "appId": "uk.co.asd.wordprocessing",
+  "appName": "A.S.D Wordprocessing",
+  "webDir": "dist/mobile",
+  "android": {
+    "allowMixedContent": false,
+    "captureInput": true
+  }
+}

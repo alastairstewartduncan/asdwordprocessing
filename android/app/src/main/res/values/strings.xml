@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">A.S.D Wordprocessing</string>
+    <string name="title_activity_main">A.S.D Wordprocessing</string>
+    <string name="package_name">uk.co.asd.wordprocessing</string>
+    <string name="custom_url_scheme">uk.co.asd.wordprocessing</string>
+</resources>

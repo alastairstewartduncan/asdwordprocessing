@@ -1,0 +1,140 @@
+/* The Android app: the Windows layout made comfortable on a touch screen. */
+
+:root {
+  --ui-font: Roboto, "Google Sans", system-ui, sans-serif;
+  --safe-top: var(--safe-area-inset-top, env(safe-area-inset-top, 0px));
+  --safe-bottom: var(--safe-area-inset-bottom, env(safe-area-inset-bottom, 0px));
+  --safe-left: var(--safe-area-inset-left, env(safe-area-inset-left, 0px));
+  --safe-right: var(--safe-area-inset-right, env(safe-area-inset-right, 0px));
+}
+
+body.mobile { font-size: 14px; -webkit-tap-highlight-color: transparent; overscroll-behavior: none; }
+body.mobile #app { height: 100dvh; padding-left: var(--safe-left); padding-right: var(--safe-right); }
+body.mobile .splash-1 { font-family: var(--ui-font); }
+body.mobile .splash-2 { font-family: var(--ui-font); }
+
+/* ----- title bar ----- */
+body.mobile .titlebar { height: calc(50px + var(--safe-top)); padding: var(--safe-top) 6px 0; gap: 2px; }
+body.mobile .logo { width: 28px; height: 28px; }
+body.mobile .qat { margin-left: 2px; padding-right: 2px; border-right: 0; }
+body.mobile .qat-btn[data-cmd="file.print"] { display: none; }
+body.mobile .qat-btn, body.mobile .title-btn { min-width: 40px; height: 40px; border-radius: 20px; }
+body.mobile .qat-btn svg { width: 19px; height: 19px; }
+body.mobile .title-text { flex: 1; min-width: 0; max-width: none; margin-left: 4px; font-size: 14px; font-weight: 500; }
+body.mobile .titlebar > .flex { display: none; }
+body.mobile .tell-me { width: 40px; height: 40px; margin: 0; padding: 0; justify-content: center; border-radius: 20px; background: transparent; }
+body.mobile .tell-me span, body.mobile .tell-me kbd { display: none; }
+body.mobile .tell-me svg { width: 19px; height: 19px; }
+body.mobile .title-btn span { display: none; }
+body.mobile .title-btn svg { width: 19px; height: 19px; }
+body.mobile .title-btn[title="Comments"] { display: none; }
+body.mobile .user-badge { display: none; }
+
+/* ----- ribbon: tabs and buttons scroll sideways with a finger ----- */
+body.mobile .rb-tabs { height: 42px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; align-items: center; }
+body.mobile .rb-tabs::-webkit-scrollbar, body.mobile .rb-panel::-webkit-scrollbar { display: none; }
+body.mobile .rb-tab { height: 38px; padding: 8px 14px; flex: none; font-size: 14px; }
+body.mobile .rb-tab.file-tab { height: 32px; padding: 6px 16px; margin-bottom: 0; }
+body.mobile .rb-tab.active::after { left: 14px; right: 14px; }
+body.mobile .rb-collapse { display: none; }
+body.mobile .rb-body { height: 116px; }
+body.mobile .rb-panel { scrollbar-width: none; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; }
+body.mobile .rb-group { scroll-snap-align: start; }
+body.mobile .rb-big { min-width: 58px; }
+body.mobile .rb-big .rb-label { font-size: 12px; }
+body.mobile .rb-small { height: 30px; }
+body.mobile .rb-tiny { height: 32px; min-width: 32px; }
+body.mobile .rb-arrow { width: 18px; height: 32px; }
+body.mobile .rb-row { height: 34px; }
+body.mobile .rb-input { height: 30px; font-size: 14px; }
+body.mobile .combo-arrow { width: 26px; }
+body.mobile .combo-item { padding: 10px 14px; font-size: 15px; }
+body.mobile .combo-list { max-height: 50vh; }
+body.mobile .rb-group-name { font-size: 11px; }
+
+/* While the keyboard is up, keep only the tabs; tapping a tab shows its buttons again. */
+body.mobile.kb-open:not(.kb-ribbon) .rb-body { display: none; }
+body.mobile.kb-open .statusbar { display: none; }
+
+/* ----- the document ----- */
+body.mobile .canvas { -webkit-overflow-scrolling: touch; }
+body.mobile .page-wrap { padding: 12px 10px 40px; }
+body.mobile .hf-area:hover { outline: 0; }
+
+/* Mobile view: the text wraps to the screen, like Word's mobile view. Printing and PDFs
+   still use the real page size and margins. */
+@media screen {
+  body.mobile.mobile-view .page-wrap { padding: 0; display: block; min-width: 0; }
+  body.mobile.mobile-view .page { width: auto !important; padding: 18px 16px 40vh !important; min-height: 100%; box-shadow: none; }
+  body.mobile.mobile-view .page-lines, body.mobile.mobile-view .hf-area { display: none; }
+  body.mobile.mobile-view #editor-host .ProseMirror { min-height: 50vh !important; }
+  body.mobile.mobile-view .doc-content { column-count: 1; }
+  body.mobile.mobile-view .doc-content .page-break { height: 24px !important; }
+  body.mobile.mobile-view .doc-content table { table-layout: auto; }
+  body.mobile.mobile-view .doc-content .tableWrapper { overflow-x: auto; }
+}
+
+/* ----- status bar ----- */
+body.mobile .statusbar { height: calc(34px + var(--safe-bottom)); padding: 0 6px var(--safe-bottom); font-size: 12.5px; overflow-x: auto; scrollbar-width: none; }
+body.mobile .statusbar .st-btn, body.mobile .statusbar .st-icon { height: 30px; }
+body.mobile .statusbar .st-icon { width: 34px; }
+body.mobile #st-lang, body.mobile #autosave-state, body.mobile .zoom-slider, body.mobile #st-track { display: none; }
+body.mobile.mobile-view #st-zoom, body.mobile.mobile-view .st-icon[title="Zoom in"], body.mobile.mobile-view .st-icon[title="Zoom out"], body.mobile.mobile-view #st-pages { display: none; }
+body.mobile #st-view { color: var(--brand); font-weight: 600; }
+body.dark.mobile #st-view { color: #8ab4f8; }
+
+/* ----- side panes (AI, navigation, comments) fill the screen ----- */
+body.mobile .side-pane, body.mobile .side-pane.left {
+  position: fixed; left: 0; right: 0; bottom: 0; top: calc(50px + var(--safe-top)); width: auto; z-index: 30;
+  border: 0; padding-bottom: var(--safe-bottom); box-shadow: 0 -4px 20px rgba(0,0,0,.15);
+}
+body.mobile .pane-head { padding: 12px 14px; font-size: 16px; }
+body.mobile .icon-btn { width: 40px; height: 40px; border-radius: 20px; }
+body.mobile .chip { padding: 8px 14px; font-size: 14px; }
+body.mobile .ai-input { font-size: 15px; }
+body.mobile .ai-output { max-height: none; }
+
+/* ----- File screen (backstage): menu along the top ----- */
+body.mobile .backstage { flex-direction: column; padding-top: var(--safe-top); padding-bottom: var(--safe-bottom); }
+body.mobile .bs-nav { width: auto; flex-direction: row; align-items: center; padding: 4px; overflow-x: auto; scrollbar-width: none; flex: none; }
+body.mobile .bs-nav::-webkit-scrollbar { display: none; }
+body.mobile .bs-brand, body.mobile .bs-sep, body.mobile .bs-nav .flex { display: none; }
+body.mobile .bs-back { width: 40px; height: 40px; margin: 0 4px; flex: none; }
+body.mobile .bs-item { padding: 10px 14px; white-space: nowrap; border-radius: 20px; flex: none; font-size: 14px; }
+body.mobile .bs-content { padding: 16px 14px 40px; }
+body.mobile .bs-content h1 { font-size: 24px; margin-bottom: 12px; }
+body.mobile .tpl-grid { gap: 12px; }
+body.mobile .tpl-card { width: calc(50% - 6px); }
+body.mobile .tpl-thumb { width: 100%; height: auto; aspect-ratio: 150 / 194; }
+body.mobile .print-layout { flex-direction: column; height: auto; }
+body.mobile .print-side { width: auto; }
+body.mobile .print-preview { display: none; }
+body.mobile .print-side .field:has(select), body.mobile .print-side .field:has(input[placeholder^="All pages"]) { display: none; }
+
+/* ----- dialogs, menus and messages ----- */
+body.mobile .dlg { width: 100% !important; max-width: calc(100vw - 20px); max-height: calc(100dvh - 40px - var(--safe-top)); }
+body.mobile .dlg-buttons { flex-wrap: wrap; }
+body.mobile .btn { min-height: 40px; padding: 8px 16px; font-size: 14px; }
+body.mobile .input { height: 40px; font-size: 15px; }
+body.mobile .grid2 { grid-template-columns: 1fr; }
+body.mobile .theme-grid { grid-template-columns: 1fr 1fr; }
+body.mobile .popup { max-width: calc(100vw - 16px); max-height: 60vh; }
+body.mobile .popup-item { padding: 11px 12px; font-size: 14.5px; }
+body.mobile .swatches { grid-template-columns: repeat(6, 34px); gap: 6px; }
+body.mobile .swatch { width: 34px; height: 34px; }
+body.mobile .table-grid { grid-template-columns: repeat(8, 26px); }
+body.mobile .tg-cell { width: 26px; height: 26px; }
+body.mobile .symbol-grid { grid-template-columns: repeat(8, 36px); }
+body.mobile .sym { width: 36px; height: 36px; }
+body.mobile .toast { bottom: calc(60px + var(--safe-bottom)); max-width: 90vw; font-size: 14px; }
+body.mobile .update-bar { left: 10px; right: 10px; bottom: calc(44px + var(--safe-bottom)); flex-wrap: wrap; }
+body.mobile .palette-overlay { padding-top: calc(var(--safe-top) + 10px); }
+body.mobile .palette-input { font-size: 16px; }
+body.mobile .palette-item { padding: 11px 12px; }
+body.mobile .focus-exit { top: calc(10px + var(--safe-top)); opacity: .7; }
+body.mobile kbd { display: none; }
+
+@media print {
+  body.mobile #app { padding: 0 !important; height: auto !important; }
+}
+body.mobile .ai-prompt-row .muted { visibility: hidden; }
