@@ -129,7 +129,7 @@ const C: Command[] = [
   { id: "file.open", label: "Open…", icon: "FolderOpen", group: "File", shortcut: "Ctrl+O", run: () => ops.openDocument() },
   { id: "file.save", label: "Save", icon: "Save", group: "File", shortcut: "Ctrl+S", run: () => ops.saveDocument() },
   { id: "file.saveAs", label: "Save As…", icon: "Save", group: "File", shortcut: "F12", run: () => ops.saveDocument(true, "docx") },
-  { id: "file.print", label: "Print…", icon: "Printer", group: "File", shortcut: "Ctrl+P", run: () => ops.printDocument() },
+  { id: "file.print", label: "Print…", icon: "Printer", group: "File", shortcut: "Ctrl+P", run: () => import("./ui/backstage").then((m) => m.openBackstage("print")) },
   { id: "file.pdf", label: "Export as PDF…", icon: "FileDown", group: "File", run: () => ops.exportPdf() },
   { id: "file.export.docx", label: "Export as Word (.docx)…", icon: "FileOutput", group: "File", run: () => ops.exportDocument("docx") },
   { id: "file.export.odt", label: "Export as OpenDocument (.odt)…", icon: "FileOutput", group: "File", run: () => ops.exportDocument("odt") },
@@ -286,6 +286,7 @@ const C: Command[] = [
 
   // Help
   { id: "help.shortcuts", label: "Keyboard shortcuts", icon: "Keyboard", group: "Help", run: () => dlg.showShortcuts() },
+  { id: "help.updates", label: "Check for updates", icon: "RefreshCw", group: "Help", run: () => import("./features/updates").then((m) => m.checkForUpdatesNow()) },
   { id: "help.about", label: "About A.S.D Wordprocessing", icon: "Info", group: "Help", run: () => dlg.showAbout() },
 ];
 

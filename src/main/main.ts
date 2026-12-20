@@ -2,9 +2,10 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, shell, session, type MenuIte
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import type { AiRequest, DocFormat, OpenedFile, PageSetup, PdfRequest, SaveRequest, MenuCommand, SaveFormat } from "../shared/types";
+import type { AiRequest, DocFormat, OpenedFile, PdfRequest, PrintRequest, PrintResult, SaveRequest, MenuCommand, SaveFormat } from "../shared/types";
 import { addRecent, getRecent, getSettings, setApiKey, updateSettings } from "./settings";
-import { listOllamaModels, streamAi } from "./ai";
+import { listModels, pullOllamaModel, streamAi } from "./ai";
+import { initUpdater, checkForUpdates, installUpdate } from "./updater";
 
 const isE2E = !!process.env.ASD_E2E_DIR;
 let win: BrowserWindow | null = null;
@@ -16,9 +17,6 @@ const FORMAT_BY_EXT: Record<string, DocFormat> = {
   ".docx": "docx", ".html": "html", ".htm": "html", ".md": "md", ".markdown": "md", ".txt": "txt",
 };
 
-const PAGE_SIZES_MM: Record<PageSetup["size"], [number, number]> = {
-  A4: [210, 297], Letter: [215.9, 279.4], Legal: [215.9, 355.6], A5: [148, 210],
-};
 
 function send(cmd: MenuCommand) {
   win?.webContents.send("menu", cmd);
@@ -41,6 +39,7 @@ function createWindow() {
       nodeIntegration: false,
       sandbox: true,
       spellcheck: true,
+      plugins: true, // built-in PDF viewer for the print preview
     },
   });
 
@@ -202,43 +201,60 @@ function registerIpc() {
       if (res.canceled || !res.filePath) return null;
       target = res.filePath;
     }
-    const m = req.page.margins;
-    // The page margins are painted with the window background, so make it white while printing.
-    win!.setBackgroundColor("#ffffff");
-    const pdf = await win!.webContents.printToPDF({
-      pageSize: req.page.size,
-      landscape: req.page.orientation === "landscape",
-      printBackground: true,
-      margins: { top: mmToIn(m.top), bottom: mmToIn(m.bottom), left: mmToIn(m.left), right: mmToIn(m.right) },
-      displayHeaderFooter: req.pageNumbers,
-      headerTemplate: "<span></span>",
-      footerTemplate:
-        '<div style="width:100%;font-size:9px;color:#666;text-align:center;font-family:Segoe UI,Arial,sans-serif">' +
-        'Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>',
-    });
-    win!.setBackgroundColor("#e9eaee");
-    await fs.writeFile(target, pdf);
+    await fs.writeFile(target, await renderPdf(req));
     if (!isE2E) shell.openPath(target);
     return target;
   });
 
-  ipcMain.handle("file:print", async (_e, page: PageSetup) => {
-    const [w, h] = PAGE_SIZES_MM[page.size];
+  // Print preview: the same PDF the printer gets, shown in the File ▸ Print page.
+  ipcMain.handle("print:preview", async (_e, req: PdfRequest) => {
+    const pdf = await renderPdf(req);
+    return pdf.toString("base64");
+  });
+
+  ipcMain.handle("print:printers", async () => {
+    try {
+      const list = await win!.webContents.getPrintersAsync();
+      return list.map((p) => ({ name: p.name, displayName: p.displayName || p.name, isDefault: !!(p as { isDefault?: boolean }).isDefault }));
+    } catch {
+      return [];
+    }
+  });
+
+  ipcMain.handle("file:print", async (_e, req: PrintRequest) => {
+    // Named page sizes are the most reliable across Windows printer drivers; custom
+    // micron sizes make some drivers fail without showing anything.
     win!.setBackgroundColor("#ffffff");
-    return new Promise<boolean>((resolve) => {
+    return new Promise<PrintResult>((resolve) => {
       win!.webContents.print(
         {
-          silent: false,
+          silent: !!req.deviceName && !req.showDialog,
+          deviceName: req.deviceName || undefined,
+          copies: Math.max(1, Math.min(99, req.copies || 1)),
           printBackground: true,
-          landscape: page.orientation === "landscape",
-          pageSize: { width: Math.round(w * 1000), height: Math.round(h * 1000) },
+          landscape: req.page.orientation === "landscape",
+          pageSize: req.page.size,
+          margins: { marginType: "none" },
+          ...(req.pageRanges?.length ? { pageRanges: req.pageRanges } : {}),
         },
-        (success) => {
+        (success, failureReason) => {
           win?.setBackgroundColor("#e9eaee");
-          resolve(success);
+          resolve(success ? { ok: true } : { ok: false, reason: failureReason || "unknown" });
         },
       );
     });
+  });
+
+  // Fallback: open the document as a PDF in the default PDF app (Edge, Acrobat…), which can always print.
+  ipcMain.handle("print:viaPdf", async (_e, req: PdfRequest) => {
+    const name = withExt((req.suggestedName || "Document").replace(/[\\/:*?"<>|]/g, "_"), "pdf");
+    const target = path.join(app.getPath("temp"), `ASD-print-${Date.now()}-${name}`);
+    await fs.writeFile(target, await renderPdf(req));
+    if (!isE2E) {
+      const err = await shell.openPath(target);
+      if (err) throw new Error(err);
+    }
+    return target;
   });
 
   ipcMain.handle("file:pickImage", async () => {
@@ -261,11 +277,19 @@ function registerIpc() {
     if (patch.spellcheckLanguage) applySpellcheck(patch.spellcheckLanguage);
     return s;
   });
-  ipcMain.handle("settings:setApiKey", async (_e, key: string | null) => {
-    await setApiKey(key);
+  ipcMain.handle("settings:setApiKey", async (_e, provider: string, key: string | null) => {
+    await setApiKey(provider, key);
     return getSettings();
   });
-  ipcMain.handle("ai:ollamaModels", (_e, url: string) => listOllamaModels(url));
+  ipcMain.handle("ai:listModels", (_e, provider: string, opts: { url?: string; freeOnly?: boolean }) => listModels(provider, opts));
+  ipcMain.handle("ai:ollamaPull", (e, model: string, url?: string) =>
+    pullOllamaModel(model, url, (p) => {
+      if (!e.sender.isDestroyed()) e.sender.send("ai:ollamaPull", p);
+    }),
+  );
+  ipcMain.handle("app:version", () => app.getVersion());
+  ipcMain.handle("update:check", (_e, manual: boolean) => checkForUpdates(manual));
+  ipcMain.on("update:install", () => installUpdate());
 
   ipcMain.on("ai:start", (e, req: AiRequest) => {
     const ctrl = new AbortController();
@@ -353,13 +377,35 @@ function registerIpc() {
   });
 }
 
+async function renderPdf(req: PdfRequest): Promise<Buffer> {
+  const m = req.page.margins;
+  // The page margins are painted with the window background, so make it white while rendering.
+  win!.setBackgroundColor("#ffffff");
+  try {
+    return await win!.webContents.printToPDF({
+      pageSize: req.page.size,
+      landscape: req.page.orientation === "landscape",
+      printBackground: true,
+      margins: { top: mmToIn(m.top), bottom: mmToIn(m.bottom), left: mmToIn(m.left), right: mmToIn(m.right) },
+      displayHeaderFooter: req.pageNumbers,
+      headerTemplate: "<span></span>",
+      footerTemplate:
+        '<div style="width:100%;font-size:9px;color:#666;text-align:center;font-family:Segoe UI,Arial,sans-serif">' +
+        'Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>',
+    });
+  } finally {
+    win!.setBackgroundColor("#e9eaee");
+  }
+}
+
 function friendlyError(err: unknown): string {
   const status = (err as { status?: number })?.status;
-  if (status === 401) return "The Anthropic API key was rejected. Check it in AI ▸ AI Settings.";
+  if (err instanceof Error && err.name === "AiError") return err.message;
+  if (status === 401) return "The API key was rejected. Check it in AI ▸ AI Settings.";
   if (status === 429) return "Too many requests right now. Wait a moment and try again.";
   if (status && status >= 500) return "The AI service is having trouble. Try again shortly.";
   const msg = err instanceof Error ? err.message : String(err);
-  if (/fetch failed|ECONNREFUSED/i.test(msg)) return "Couldn't reach the AI service. Check your internet connection (or that Ollama is running).";
+  if (/fetch failed|ECONNREFUSED/i.test(msg)) return "Couldn't reach the AI service. Check your internet connection, or that your local AI app is running.";
   return msg;
 }
 
@@ -403,6 +449,7 @@ if (!app.requestSingleInstanceLock() && !isE2E) {
     // The ribbon replaces the menu bar; shortcuts are handled in the page.
     Menu.setApplicationMenu(null);
     createWindow();
+    initUpdater(() => win);
     const f = fileArg(process.argv);
     if (f) win!.webContents.once("did-finish-load", () => win?.webContents.send("open-path", f));
   });

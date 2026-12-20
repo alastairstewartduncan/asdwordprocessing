@@ -1,18 +1,19 @@
-// Persistent settings in the user's AppData folder. The Anthropic API key is
-// encrypted with Windows DPAPI (Electron safeStorage) and never sent to the renderer.
+// Persistent settings in the user's AppData folder. API keys are encrypted with
+// Windows DPAPI (Electron safeStorage) and never sent to the renderer.
 import { app, safeStorage } from "electron";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { AppSettings, AiSettings } from "../shared/types";
+import { PROVIDERS } from "../shared/providers";
 
-type StoredSettings = Omit<AppSettings, "ai"> & { ai: Omit<AiSettings, "hasApiKey"> };
+type StoredSettings = Omit<AppSettings, "ai"> & { ai: Omit<AiSettings, "keys"> };
 
 export const DEFAULT_SETTINGS: StoredSettings = {
   ai: {
     provider: "anthropic",
-    anthropicModel: "claude-opus-5-5",
-    ollamaUrl: "http://localhost:11434",
-    ollamaModel: "",
+    models: Object.fromEntries(PROVIDERS.map((p) => [p.id, p.defaultModel])),
+    urls: {},
+    freeOnly: false,
   },
   authorName: "",
   autosave: true,
@@ -27,7 +28,8 @@ export const DEFAULT_SETTINGS: StoredSettings = {
 };
 
 const settingsFile = () => path.join(app.getPath("userData"), "settings.json");
-const keyFile = () => path.join(app.getPath("userData"), "anthropic-key.bin");
+const legacyKeyFile = () => path.join(app.getPath("userData"), "anthropic-key.bin");
+const keysFile = () => path.join(app.getPath("userData"), "api-keys.bin");
 const recentFile = () => path.join(app.getPath("userData"), "recent.json");
 
 let cache: StoredSettings | null = null;
@@ -36,10 +38,11 @@ async function readStored(): Promise<StoredSettings> {
   if (cache) return cache;
   try {
     const raw = JSON.parse(await fs.readFile(settingsFile(), "utf8"));
+    raw.ai = migrateAi(raw.ai ?? {});
     cache = {
       ...DEFAULT_SETTINGS,
       ...raw,
-      ai: { ...DEFAULT_SETTINGS.ai, ...(raw.ai ?? {}) },
+      ai: { ...DEFAULT_SETTINGS.ai, ...raw.ai, models: { ...DEFAULT_SETTINGS.ai.models, ...(raw.ai.models ?? {}) } },
       defaultPage: { ...DEFAULT_SETTINGS.defaultPage, ...(raw.defaultPage ?? {}) },
     };
   } catch {
@@ -48,16 +51,30 @@ async function readStored(): Promise<StoredSettings> {
   return cache!;
 }
 
+/** Settings from version 0.1 had separate Anthropic and Ollama fields. */
+function migrateAi(ai: Record<string, unknown>): Record<string, unknown> {
+  if (ai.models) return ai;
+  const models: Record<string, string> = {};
+  const urls: Record<string, string> = {};
+  if (typeof ai.anthropicModel === "string") models.anthropic = ai.anthropicModel;
+  if (typeof ai.ollamaModel === "string") models.ollama = ai.ollamaModel;
+  if (typeof ai.ollamaUrl === "string" && ai.ollamaUrl !== "http://localhost:11434") urls.ollama = ai.ollamaUrl;
+  return { provider: ai.provider ?? "anthropic", models, urls, freeOnly: false };
+}
+
 export async function getSettings(): Promise<AppSettings> {
   const s = await readStored();
-  return { ...s, ai: { ...s.ai, hasApiKey: (await getApiKey()) !== null } };
+  const keys = await readKeys();
+  const has: Record<string, boolean> = {};
+  for (const p of PROVIDERS) has[p.id] = !!keys[p.id] || (p.id === "anthropic" && !!process.env.ANTHROPIC_API_KEY);
+  return { ...s, ai: { ...s.ai, keys: has } };
 }
 
 export async function updateSettings(
   patch: Partial<Omit<AppSettings, "ai">> & { ai?: Partial<AiSettings> },
 ): Promise<AppSettings> {
   const current = await readStored();
-  const { hasApiKey: _ignored, ...aiPatch } = patch.ai ?? {};
+  const { keys: _ignored, ...aiPatch } = patch.ai ?? {};
   const next: StoredSettings = {
     ...current,
     ...patch,
@@ -69,27 +86,46 @@ export async function updateSettings(
   return getSettings();
 }
 
-export async function getApiKey(): Promise<string | null> {
-  if (process.env.ANTHROPIC_API_KEY) return process.env.ANTHROPIC_API_KEY;
+let keysCache: Record<string, string> | null = null;
+
+async function readKeys(): Promise<Record<string, string>> {
+  if (keysCache) return keysCache;
+  let keys: Record<string, string> = {};
   try {
-    const buf = await fs.readFile(keyFile());
-    if (!safeStorage.isEncryptionAvailable()) return null;
-    return safeStorage.decryptString(buf);
+    if (safeStorage.isEncryptionAvailable()) keys = JSON.parse(safeStorage.decryptString(await fs.readFile(keysFile())));
   } catch {
-    return null;
+    /* no keys saved yet */
   }
+  // Carry over the Anthropic key saved by version 0.1.
+  if (!keys.anthropic) {
+    try {
+      if (safeStorage.isEncryptionAvailable()) keys.anthropic = safeStorage.decryptString(await fs.readFile(legacyKeyFile()));
+    } catch {
+      /* none */
+    }
+  }
+  keysCache = keys;
+  return keys;
 }
 
-export async function setApiKey(key: string | null): Promise<void> {
-  if (!key) {
-    await fs.rm(keyFile(), { force: true });
-    return;
-  }
-  if (!safeStorage.isEncryptionAvailable()) {
-    throw new Error("Secure storage is not available on this computer, so the key cannot be saved.");
-  }
-  await fs.mkdir(path.dirname(keyFile()), { recursive: true });
-  await fs.writeFile(keyFile(), safeStorage.encryptString(key.trim()));
+export async function getApiKey(provider: string): Promise<string | null> {
+  const keys = await readKeys();
+  if (keys[provider]) return keys[provider];
+  if (provider === "anthropic" && process.env.ANTHROPIC_API_KEY) return process.env.ANTHROPIC_API_KEY;
+  return null;
+}
+
+export async function setApiKey(provider: string, key: string | null): Promise<void> {
+  const keys = { ...(await readKeys()) };
+  if (key && key.trim()) keys[provider] = key.trim();
+  else delete keys[provider];
+  keysCache = keys;
+  // Without secure storage (never the case on Windows) keys last until the app closes.
+  if (!safeStorage.isEncryptionAvailable()) return;
+  await fs.mkdir(path.dirname(keysFile()), { recursive: true });
+  await fs.writeFile(keysFile(), safeStorage.encryptString(JSON.stringify(keys)));
+  if (provider === "anthropic") await fs.rm(legacyKeyFile(), { force: true });
+  keysCache = keys;
 }
 
 export async function getRecent(): Promise<string[]> {

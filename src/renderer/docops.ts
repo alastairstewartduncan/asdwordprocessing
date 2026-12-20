@@ -198,29 +198,89 @@ export function applyPrintCss() {
   style.textContent = `@page { size: ${p.size} ${p.orientation}; margin: ${p.margins.top}mm ${p.margins.right}mm ${p.margins.bottom}mm ${p.margins.left}mm; }`;
 }
 
-export async function exportPdf() {
+function pdfRequest() {
+  return {
+    suggestedName: S.file.name,
+    page: S.doc.page,
+    title: S.doc.title,
+    pageNumbers: S.doc.pageNumbers || /\{PAGE\}/.test(S.doc.footer),
+  };
+}
+
+/** Runs fn with the page laid out for print (page size, margins, print-only CSS). */
+async function withPrintLayout<T>(fn: () => Promise<T>): Promise<T> {
   applyPrintCss();
   document.body.classList.add("printing");
   try {
-    const path = await window.api.exportPdf({
-      suggestedName: S.file.name,
-      page: S.doc.page,
-      title: S.doc.title,
-      pageNumbers: S.doc.pageNumbers || /\{PAGE\}/.test(S.doc.footer),
-    });
-    if (path) toast("PDF exported");
+    return await fn();
   } finally {
     document.body.classList.remove("printing");
   }
 }
 
-export async function printDocument() {
-  applyPrintCss();
-  document.body.classList.add("printing");
+export async function exportPdf() {
+  const path = await withPrintLayout(() => window.api.exportPdf(pdfRequest()));
+  if (path) toast("PDF exported");
+}
+
+/** A PDF of the document exactly as it will print, as a blob: URL for the print preview. */
+export async function printPreviewUrl(): Promise<string> {
+  const b64 = await withPrintLayout(() => window.api.printPreview(pdfRequest()));
+  const bytes = Uint8Array.from(atob(b64), (c) => c.charCodeAt(0));
+  return URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+}
+
+export interface PrintOptions {
+  deviceName?: string;
+  copies?: number;
+  showDialog?: boolean;
+  pages?: string;
+}
+
+/** Parses "1-3, 5" into page ranges (0-based, as Electron expects). */
+export function parsePageRanges(text: string | undefined): { from: number; to: number }[] | null {
+  if (!text || !text.trim()) return [];
+  const out: { from: number; to: number }[] = [];
+  for (const part of text.split(",")) {
+    const m = part.trim().match(/^(\d+)(?:\s*-\s*(\d+))?$/);
+    if (!m) return null;
+    const a = +m[1], b = m[2] ? +m[2] : a;
+    if (a < 1 || b < a) return null;
+    out.push({ from: a - 1, to: b - 1 });
+  }
+  return out;
+}
+
+export async function printDocument(opts: PrintOptions = {}) {
+  const ranges = parsePageRanges(opts.pages);
+  if (ranges === null) {
+    alertBox("Print", "Type pages like 1-3, 5 or leave the box empty to print every page.");
+    return false;
+  }
+  const res = await withPrintLayout(() =>
+    window.api.print({ page: S.doc.page, deviceName: opts.deviceName, copies: opts.copies, showDialog: opts.showDialog, pageRanges: ranges }),
+  );
+  if (res.ok) {
+    toast(opts.deviceName && !opts.showDialog ? `Sent to ${opts.deviceName}` : "Sent to printer");
+    return true;
+  }
+  if (/cancel/i.test(res.reason)) return false;
+  const d = openDialog(
+    "Printing didn't work",
+    h("p", {}, `Windows reported: ${res.reason}. You can open the document as a PDF instead and print it from there.`),
+    [{ label: "Close", value: "close" }, { label: "Open as PDF to print", value: "pdf", primary: true }],
+    { width: 460 },
+  );
+  if ((await d.result) === "pdf") await printViaPdf();
+  return false;
+}
+
+export async function printViaPdf() {
   try {
-    await window.api.print(S.doc.page);
-  } finally {
-    document.body.classList.remove("printing");
+    await withPrintLayout(() => window.api.printViaPdf(pdfRequest()));
+    toast("Opened in your PDF viewer. Press Ctrl+P there to print.", 4000);
+  } catch (err) {
+    alertBox("Couldn't open the PDF", err instanceof Error ? err.message : String(err));
   }
 }
 

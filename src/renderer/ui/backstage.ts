@@ -86,16 +86,7 @@ async function show(id: string) {
       );
       break;
     case "print":
-      content.append(
-        h("h1", {}, "Print"),
-        h("div", { class: "print-summary" },
-          h("p", {}, `${S.doc.page.size}, ${S.doc.page.orientation}, margins ${S.doc.page.margins.top}/${S.doc.page.margins.right}/${S.doc.page.margins.bottom}/${S.doc.page.margins.left} mm`),
-          h("div", { class: "row gap" },
-            h("button", { class: "btn primary big", onclick: () => { closeBackstage(); run("file.print"); } }, icon("Printer", 18), " Print"),
-            h("button", { class: "btn big", onclick: () => { closeBackstage(); run("layout.setup"); } }, icon("Settings2", 18), " Page Setup"),
-            h("button", { class: "btn big", onclick: () => { closeBackstage(); run("file.pdf"); } }, icon("FileDown", 18), " Save as PDF")),
-          h("p", { class: "muted small" }, "Choose your printer, copies and page range in the next window. For page numbers on every page, switch on Insert ▸ Page Number, or print from the PDF.")),
-      );
+      content.append(printView());
       break;
     case "history":
       closeBackstage();
@@ -121,4 +112,59 @@ async function recentList(): Promise<HTMLElement> {
       icon(/\.docx$/i.test(p) ? "FileText" : "File", 20), h("div", {}, h("div", {}, name), h("div", { class: "muted small" }, p))));
   }
   return list;
+}
+
+// ---------- Print (Word-style: settings on the left, live preview on the right) ----------
+
+let lastPrinter = "";
+let previewUrl = "";
+
+function printView(): HTMLElement {
+  const p = S.doc.page;
+  const printer = h("select", { class: "input" }, h("option", { value: "" }, "Loading printers…")) as HTMLSelectElement;
+  const copies = h("input", { class: "input", type: "number", min: "1", max: "99", value: "1", style: "width:70px" }) as HTMLInputElement;
+  const pages = h("input", { class: "input", placeholder: "All pages (or e.g. 1-3, 5)" }) as HTMLInputElement;
+  const preview = h("div", { class: "print-preview" }, h("div", { class: "muted" }, "Preparing preview…"));
+  const doPrint = async (showDialog: boolean) => {
+    lastPrinter = printer.value;
+    closeBackstage();
+    await ops.printDocument({ deviceName: printer.value || undefined, copies: +copies.value || 1, pages: pages.value, showDialog });
+  };
+
+  window.api.listPrinters().then((list) => {
+    printer.innerHTML = "";
+    if (!list.length) printer.append(h("option", { value: "" }, "Choose in the Windows print window"));
+    const pick = lastPrinter || list.find((x) => x.isDefault)?.name || list[0]?.name || "";
+    for (const x of list) printer.append(h("option", { value: x.name, selected: x.name === pick }, x.displayName + (x.isDefault ? " (default)" : "")));
+  });
+
+  // Render the preview after the backstage has painted.
+  setTimeout(async () => {
+    try {
+      if (previewUrl) URL.revokeObjectURL(previewUrl);
+      previewUrl = await ops.printPreviewUrl();
+      preview.innerHTML = "";
+      preview.append(h("embed", { src: `${previewUrl}#toolbar=0&navpanes=0&view=Fit`, type: "application/pdf", class: "print-embed" }));
+    } catch {
+      preview.innerHTML = "";
+      preview.append(h("div", { class: "muted" }, "Preview isn't available, but you can still print."));
+    }
+  }, 50);
+
+  return h("div", { class: "print-layout" },
+    h("div", { class: "print-side" },
+      h("h1", {}, "Print"),
+      h("div", { class: "row gap", style: "align-items:flex-end" },
+        h("button", { class: "print-big", onclick: () => doPrint(false) }, icon("Printer", 30), h("span", {}, "Print")),
+        h("label", { class: "field" }, h("span", {}, "Copies"), copies)),
+      h("label", { class: "field" }, h("span", {}, "Printer"), printer),
+      h("label", { class: "field" }, h("span", {}, "Pages"), pages),
+      h("div", { class: "print-setting" }, icon("File", 16), h("span", {}, `${p.size}, ${p.orientation === "landscape" ? "Landscape" : "Portrait"}`)),
+      h("div", { class: "print-setting" }, icon("Columns2", 16), h("span", {}, `Margins ${p.margins.top} / ${p.margins.right} / ${p.margins.bottom} / ${p.margins.left} mm`)),
+      h("div", { class: "print-actions" },
+        h("button", { class: "btn", onclick: () => { closeBackstage(); run("layout.setup"); } }, icon("Settings2", 15), " Page Setup"),
+        h("button", { class: "btn", onclick: () => doPrint(true) }, icon("SlidersHorizontal", 15), " Printer properties…"),
+        h("button", { class: "btn", onclick: () => { closeBackstage(); ops.printViaPdf(); } }, icon("FileDown", 15), " Print from PDF viewer")),
+      h("p", { class: "muted small" }, "Page numbers print on every page when Insert ▸ Page Number is on.")),
+    preview);
 }

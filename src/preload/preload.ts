@@ -1,5 +1,5 @@
 import { contextBridge, ipcRenderer, webUtils, type IpcRendererEvent } from "electron";
-import type { AiEvent, Api, MenuCommand } from "../shared/types";
+import type { AiEvent, Api, MenuCommand, OllamaPullProgress, UpdateStatus } from "../shared/types";
 
 function listen<T>(channel: string, cb: (v: T) => void) {
   const handler = (_e: IpcRendererEvent, v: T) => cb(v);
@@ -14,12 +14,21 @@ const api: Api = {
   openFile: (path) => ipcRenderer.invoke("file:open", path),
   saveFile: (req) => ipcRenderer.invoke("file:save", req),
   exportPdf: (req) => ipcRenderer.invoke("file:exportPdf", req),
-  print: (page) => ipcRenderer.invoke("file:print", page),
+  print: (req) => ipcRenderer.invoke("file:print", req),
+  printPreview: (req) => ipcRenderer.invoke("print:preview", req),
+  listPrinters: () => ipcRenderer.invoke("print:printers"),
+  printViaPdf: (req) => ipcRenderer.invoke("print:viaPdf", req),
   pickImage: () => ipcRenderer.invoke("file:pickImage"),
   getSettings: () => ipcRenderer.invoke("settings:get"),
   setSettings: (patch) => ipcRenderer.invoke("settings:set", patch),
-  setApiKey: (key) => ipcRenderer.invoke("settings:setApiKey", key),
-  listOllamaModels: (url) => ipcRenderer.invoke("ai:ollamaModels", url),
+  setApiKey: (provider, key) => ipcRenderer.invoke("settings:setApiKey", provider, key),
+  listModels: (provider, opts) => ipcRenderer.invoke("ai:listModels", provider, opts ?? {}),
+  pullOllamaModel: (model, url) => ipcRenderer.invoke("ai:ollamaPull", model, url),
+  onOllamaPull: (cb) => listen<OllamaPullProgress>("ai:ollamaPull", cb),
+  checkForUpdates: (manual) => ipcRenderer.invoke("update:check", manual),
+  installUpdate: () => ipcRenderer.send("update:install"),
+  onUpdateStatus: (cb) => listen<UpdateStatus>("update:status", cb),
+  appVersion: () => ipcRenderer.invoke("app:version"),
   aiStart: (req) => ipcRenderer.send("ai:start", req),
   aiCancel: (id) => ipcRenderer.send("ai:cancel", id),
   onAiEvent: (cb) => listen<AiEvent>("ai:event", cb),

@@ -17,6 +17,12 @@ win:
     - target: portable
       arch: [x64]
   artifactName: ASD-Wordprocessing-${version}-${arch}.${ext}
+# Installed copies check GitHub releases for updates (electron-updater).
+publish:
+  provider: github
+  owner: alastairstewartduncan
+  repo: asdwordprocessing
+  releaseType: release
 nsis:
   oneClick: false
   perMachine: false

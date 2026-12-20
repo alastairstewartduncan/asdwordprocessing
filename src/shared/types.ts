@@ -1,4 +1,5 @@
 // Types shared by the main process, the preload bridge and the renderer.
+import type { ModelInfo } from "./providers";
 
 export type DocFormat = "docx" | "html" | "md" | "txt";
 export type SaveFormat = DocFormat | "odt" | "rtf";
@@ -48,15 +49,51 @@ export interface PdfRequest {
   pageNumbers: boolean;
 }
 
-export type AiProvider = "anthropic" | "ollama";
+export interface PrintRequest {
+  page: PageSetup;
+  /** Printer name; empty means show the Windows print dialog. */
+  deviceName?: string;
+  copies?: number;
+  showDialog?: boolean;
+  pageRanges?: { from: number; to: number }[];
+}
+
+export type PrintResult = { ok: true } | { ok: false; reason: string };
+
+export interface PrinterInfo {
+  name: string;
+  displayName: string;
+  isDefault: boolean;
+}
 
 export interface AiSettings {
-  provider: AiProvider;
-  anthropicModel: string;
-  ollamaUrl: string;
-  ollamaModel: string;
-  /** True when an Anthropic API key is saved (the key itself never reaches the renderer). */
-  hasApiKey: boolean;
+  /** Provider id from shared/providers.ts. */
+  provider: string;
+  /** Chosen model for each provider. */
+  models: Record<string, string>;
+  /** Address overrides for local and custom providers. */
+  urls: Record<string, string>;
+  /** Only list free models where the provider says which are free. */
+  freeOnly: boolean;
+  /** Which providers have a saved key (the keys themselves never reach the renderer). */
+  keys: Record<string, boolean>;
+}
+
+export interface OllamaPullProgress {
+  model: string;
+  status: string;
+  /** 0–1 when known. */
+  progress?: number;
+  done?: boolean;
+  error?: string;
+}
+
+export interface UpdateStatus {
+  state: "idle" | "checking" | "none" | "available" | "downloading" | "ready" | "error" | "portable";
+  version?: string;
+  progress?: number;
+  message?: string;
+  url?: string;
 }
 
 export interface AppSettings {
@@ -89,12 +126,21 @@ export interface Api {
   openFile(path?: string): Promise<OpenedFile | null>;
   saveFile(req: SaveRequest): Promise<SaveResult | null>;
   exportPdf(req: PdfRequest): Promise<string | null>;
-  print(page: PageSetup): Promise<boolean>;
+  print(req: PrintRequest): Promise<PrintResult>;
+  printPreview(req: PdfRequest): Promise<string>;
+  listPrinters(): Promise<PrinterInfo[]>;
+  printViaPdf(req: PdfRequest): Promise<string>;
   pickImage(): Promise<{ name: string; dataUrl: string } | null>;
   getSettings(): Promise<AppSettings>;
   setSettings(patch: Partial<Omit<AppSettings, "ai">> & { ai?: Partial<AiSettings> }): Promise<AppSettings>;
-  setApiKey(key: string | null): Promise<AppSettings>;
-  listOllamaModels(url: string): Promise<string[]>;
+  setApiKey(provider: string, key: string | null): Promise<AppSettings>;
+  listModels(provider: string, opts?: { url?: string; freeOnly?: boolean }): Promise<ModelInfo[]>;
+  pullOllamaModel(model: string, url?: string): Promise<void>;
+  onOllamaPull(cb: (p: OllamaPullProgress) => void): () => void;
+  checkForUpdates(manual: boolean): Promise<UpdateStatus>;
+  installUpdate(): void;
+  onUpdateStatus(cb: (s: UpdateStatus) => void): () => void;
+  appVersion(): Promise<string>;
   aiStart(req: AiRequest): void;
   aiCancel(id: string): void;
   onAiEvent(cb: (e: AiEvent) => void): () => void;

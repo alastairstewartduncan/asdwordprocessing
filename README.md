@@ -31,7 +31,7 @@ A Windows word processor with a familiar ribbon layout, Microsoft Word (.docx) s
 - Improve writing, fix spelling and grammar, shorter/longer, more formal/friendly, plain English, summarise, continue writing, change tone, translate.
 - Turn bullet points or notes into a letter, or draft anything from a prompt.
 - Grammar & style checker that explains each suggestion, and an AI thesaurus (Shift+F7).
-- Works with Claude (Anthropic API key, stored encrypted with Windows data protection) or fully offline with a local [Ollama](https://ollama.com) model.
+- Choose from many AI services: Claude, OpenAI, Google Gemini and Gemma, OpenRouter (hundreds of models, many free), Groq, Mistral, DeepSeek, xAI, any OpenAI-compatible service, or fully offline with [Ollama](https://ollama.com) or [LM Studio](https://lmstudio.ai). Keys are stored encrypted with Windows data protection.
 
 **Templates and mail merge**
 - Formal, business, cover, complaint and resignation letters, memo, invoice, report and CV templates.
@@ -43,15 +43,27 @@ A Windows word processor with a familiar ribbon layout, Microsoft Word (.docx) s
 
 ## Install
 
-Download the latest installer (`A.S.D Wordprocessing-Setup-x.y.z.exe`) or the portable `.exe` from the **Actions** tab (latest "Build Windows app" run ▸ Artifacts) or from **Releases**.
+Download the latest installer (`ASD-Wordprocessing-Setup-x.y.z.exe`) or the portable `.exe` from the **Actions** tab (latest "Build Windows app" run ▸ Artifacts) or from **Releases**.
 
 The installer isn't code-signed yet, so Windows SmartScreen may warn you the first time. Choose **More info ▸ Run anyway**.
 
 ## Set up the AI assistant
 
-1. Open **File ▸ Options** (or **AI ▸ AI Settings**).
-2. For Claude: choose a model and paste an API key from [console.anthropic.com](https://console.anthropic.com).
-3. For offline use: install Ollama, run `ollama pull llama3.2`, then choose **Ollama** and click **Find models**.
+Open **AI ▸ AI Settings** (or click the provider name at the top of the AI pane) and pick a provider.
+
+| Free options | How |
+|---|---|
+| Google Gemini and Gemma | Free key from [Google AI Studio](https://aistudio.google.com/apikey), no card needed. |
+| OpenRouter | Free account and key from [openrouter.ai](https://openrouter.ai/keys). Tick **Free models only** and press **Load models**. |
+| Groq, Mistral | Free tiers; get a key from their consoles. |
+| Ollama | Install [Ollama](https://ollama.com), then choose a model under **Download a free model**. Runs offline. |
+| LM Studio | Load a model and start the local server, then press **Load models**. Runs offline. |
+
+Paid: Claude ([console.anthropic.com](https://console.anthropic.com)), OpenAI ([platform.openai.com](https://platform.openai.com/api-keys)), DeepSeek, xAI. Press **Load models** to see every model your key can use, or type any model name.
+
+## Updates
+
+The installed app checks GitHub releases when it starts and every few hours, downloads new versions in the background and offers **Restart to update**. You can also use **View ▸ Check for Updates** or **About ▸ Check for updates**. The portable app tells you when a new version is out and links to the download.
 
 ## Develop
 
@@ -82,6 +94,5 @@ Project layout:
 
 - The on-screen page view marks page boundaries but doesn't reflow content page by page; printing and PDF export paginate properly.
 - Opening .docx keeps text, headings, lists, tables, images, links and page size, but not every Word formatting detail (for example custom fonts and colours, comments and tracked changes are not read back in yet). Old `.doc` files need converting to `.docx` first.
-- Printing uses the system print dialog; page numbers appear in PDF and Word exports.
 
 Word is a trademark of Microsoft Corporation. This project is not affiliated with Microsoft.

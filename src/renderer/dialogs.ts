@@ -1,7 +1,7 @@
 // Dialogs: page setup, header & footer, document style, word count, options, mail merge, symbols, about.
 import readXlsxFile from "read-excel-file/browser";
 import type { PageSetup } from "../shared/types";
-import { CLAUDE_MODELS } from "../shared/models";
+import { PROVIDERS, providerById, type ModelInfo } from "../shared/providers";
 import { S } from "./state";
 import { THEMES, themeById } from "./doc/model";
 import { h, icon, openDialog, popupMenu, toast, alertBox } from "./ui/dom";
@@ -200,38 +200,7 @@ export async function showOptions(section: "general" | "ai" = "general") {
   const spell = h("select", { class: "input" }, ...[["en-GB", "English (UK)"], ["en-US", "English (US)"], ["fr", "French"], ["de", "German"], ["es", "Spanish"]].map(([v, l]) => h("option", { value: v, selected: v === s.spellcheckLanguage }, l)));
   const theme = h("select", { class: "input" }, ...THEMES.map((t) => h("option", { value: t.id, selected: t.id === s.defaultTheme }, t.name)));
 
-  const provider = h("select", { class: "input" }, h("option", { value: "anthropic", selected: s.ai.provider === "anthropic" }, "Claude (Anthropic API, online)"), h("option", { value: "ollama", selected: s.ai.provider === "ollama" }, "Ollama (local model on this PC)"));
-  const model = h("select", { class: "input" }, ...CLAUDE_MODELS.map((m) => h("option", { value: m.id, selected: m.id === s.ai.anthropicModel }, m.label)));
-  const key = h("input", { class: "input", type: "password", placeholder: s.ai.hasApiKey ? "•••••••• (saved — type to replace)" : "sk-ant-…" });
-  const clearKey = h("button", { class: "btn", onclick: async () => { S.settings = await window.api.setApiKey(null); key.placeholder = "sk-ant-…"; toast("API key removed"); } }, "Remove key");
-  const ollamaUrl = h("input", { class: "input", value: s.ai.ollamaUrl });
-  const ollamaModel = h("select", { class: "input" }, h("option", { value: s.ai.ollamaModel }, s.ai.ollamaModel || "(choose)"));
-  const refresh = h("button", { class: "btn", onclick: async () => {
-    try {
-      const models = await window.api.listOllamaModels(ollamaUrl.value);
-      ollamaModel.innerHTML = "";
-      for (const m of models) ollamaModel.append(h("option", { value: m, selected: m === s.ai.ollamaModel }, m));
-      if (!models.length) ollamaModel.append(h("option", { value: "" }, "(no models installed)"));
-    } catch {
-      toast("Couldn't reach Ollama at that address.");
-    }
-  } }, "Find models");
-
-  const claudeBox = h("div", {},
-    h("label", { class: "field" }, h("span", {}, "Model"), model),
-    h("label", { class: "field" }, h("span", {}, "Anthropic API key"), h("div", { class: "row gap" }, key, clearKey)),
-    h("p", { class: "muted small" }, "Get a key at console.anthropic.com. It's stored encrypted on this PC with Windows data protection and only used to talk to Anthropic."));
-  const ollamaBox = h("div", {},
-    h("label", { class: "field" }, h("span", {}, "Ollama address"), ollamaUrl),
-    h("label", { class: "field" }, h("span", {}, "Model"), h("div", { class: "row gap" }, ollamaModel, refresh)),
-    h("p", { class: "muted small" }, "Runs fully offline. Install Ollama and a model (for example llama3.2) first."));
-  const sync = () => {
-    claudeBox.style.display = provider.value === "anthropic" ? "" : "none";
-    ollamaBox.style.display = provider.value === "ollama" ? "" : "none";
-  };
-  provider.addEventListener("change", sync);
-  sync();
-
+  const aiUi = aiSettingsSection();
   const general = h("div", { class: "opt-section" },
     h("div", { class: "pane-sub" }, "General"),
     h("label", { class: "field" }, h("span", {}, "Your name"), author),
@@ -239,28 +208,147 @@ export async function showOptions(section: "general" | "ai" = "general") {
     h("label", { class: "field" }, h("span", {}, "Default document style"), theme),
     h("label", { class: "check" }, autosave, " AutoSave every 30 seconds (documents already saved as .docx, .odt or .html)"),
     h("label", { class: "check" }, dark, " Dark mode"));
-  const ai = h("div", { class: "opt-section" }, h("div", { class: "pane-sub" }, "AI Assistant"), h("label", { class: "field" }, h("span", {}, "Provider"), provider), claudeBox, ollamaBox);
+  const ai = aiUi.el;
 
   const d = openDialog("Options", section === "ai" ? [ai, general] : [general, ai], [{ label: "Cancel", value: "cancel" }, { label: "Save", value: "ok", primary: true }], { width: 540 });
   if ((await d.result) !== "ok") return;
-  if (key.value.trim()) {
-    try {
-      S.settings = await window.api.setApiKey(key.value.trim());
-    } catch (err) {
-      alertBox("Couldn't save the key", err instanceof Error ? err.message : String(err));
-    }
-  }
+  await aiUi.save();
   S.settings = await window.api.setSettings({
     authorName: author.value.trim(),
     autosave: autosave.checked,
     darkMode: dark.checked,
     spellcheckLanguage: spell.value,
     defaultTheme: theme.value,
-    ai: { provider: provider.value as "anthropic" | "ollama", anthropicModel: model.value, ollamaUrl: ollamaUrl.value.trim(), ollamaModel: ollamaModel.value },
   });
   updateProviderBadge();
   S.refresh();
   toast("Options saved");
+}
+
+// ---------- AI settings ----------
+
+function aiSettingsSection(): { el: HTMLElement; save: () => Promise<void> } {
+  const s = S.settings.ai;
+  const models: Record<string, string> = { ...s.models };
+  const urls: Record<string, string> = { ...s.urls };
+  const pendingKeys: Record<string, string | null> = {};
+  const loaded: Record<string, ModelInfo[]> = {};
+  let freeOnly = s.freeOnly;
+  let current = providerById(s.provider).id;
+
+  const opt = (p: (typeof PROVIDERS)[number]) => h("option", { value: p.id, selected: p.id === current }, p.label + (s.keys[p.id] ? "  ✓" : ""));
+  const provider = h("select", { class: "input" },
+    h("optgroup", { label: "Free options" }, ...PROVIDERS.filter((p) => p.free).map(opt)),
+    h("optgroup", { label: "Paid" }, ...PROVIDERS.filter((p) => !p.free).map(opt))) as HTMLSelectElement;
+  const box = h("div", { class: "ai-prov-box" });
+
+  const saveKeyNow = async (id: string) => {
+    if (id in pendingKeys) {
+      S.settings = await window.api.setApiKey(id, pendingKeys[id]);
+      delete pendingKeys[id];
+    }
+  };
+
+  const render = () => {
+    const p = providerById(current);
+    box.innerHTML = "";
+    const hasKey = S.settings.ai.keys[p.id];
+    box.append(h("p", { class: "muted small ai-cost" }, p.free ? h("span", { class: "badge-free" }, "FREE") : null, " ", p.cost));
+
+    if (p.editableUrl) {
+      const url = h("input", { class: "input", value: urls[p.id] ?? p.baseUrl, placeholder: "https://…/v1" }) as HTMLInputElement;
+      url.addEventListener("input", () => (urls[p.id] = url.value.trim()));
+      box.append(h("label", { class: "field" }, h("span", {}, "Address"), url));
+    }
+
+    if (p.needsKey || p.id === "custom") {
+      const key = h("input", { class: "input", type: "password", autocomplete: "off", placeholder: hasKey ? "•••••••• saved (type to replace)" : p.keyPlaceholder ?? "API key" }) as HTMLInputElement;
+      key.addEventListener("input", () => (pendingKeys[p.id] = key.value.trim() || null));
+      const remove = h("button", { class: "btn", onclick: async () => { pendingKeys[p.id] = null; await saveKeyNow(p.id); toast("Key removed"); render(); } }, "Remove");
+      box.append(h("label", { class: "field" }, h("span", {}, "API key"), h("div", { class: "row gap" }, key, hasKey ? remove : null)));
+      if (p.keyUrl) box.append(h("p", { class: "muted small" }, h("a", { href: "#", onclick: (e: Event) => { e.preventDefault(); window.api.openExternal(p.keyUrl!); } }, `Get a ${p.free ? "free " : ""}key ↗`), " Keys are stored encrypted on this PC and only sent to that service."));
+    }
+
+    // Model picker: a list (suggested, or loaded from the service) plus a box for any model name.
+    const list = loaded[p.id] ?? p.suggested;
+    const sel = h("select", { class: "input" }) as HTMLSelectElement;
+    const fillSelect = () => {
+      sel.innerHTML = "";
+      const shown = freeOnly && p.id === "openrouter" ? list.filter((m) => m.free) : list;
+      if (!shown.length) sel.append(h("option", { value: "" }, p.id === "ollama" ? "(no models downloaded yet)" : "(press Load models)"));
+      for (const m of shown) sel.append(h("option", { value: m.id, selected: m.id === models[p.id] }, (m.free && p.id === "openrouter" ? "🆓 " : "") + (m.label && m.label !== m.id ? `${m.label}  ·  ${m.id}` : m.id)));
+      if (models[p.id] && !shown.some((m) => m.id === models[p.id])) sel.prepend(h("option", { value: models[p.id], selected: true }, models[p.id]));
+    };
+    fillSelect();
+    const custom = h("input", { class: "input", placeholder: "Or type any model name", value: "" }) as HTMLInputElement;
+    sel.addEventListener("change", () => { models[p.id] = sel.value; custom.value = ""; });
+    custom.addEventListener("input", () => { if (custom.value.trim()) models[p.id] = custom.value.trim(); else models[p.id] = sel.value; });
+    const status = h("span", { class: "muted small" });
+    const load = h("button", { class: "btn", onclick: async () => {
+      status.textContent = "Loading…";
+      try {
+        await saveKeyNow(p.id);
+        loaded[p.id] = await window.api.listModels(p.id, { url: urls[p.id], freeOnly });
+        status.textContent = `${loaded[p.id].length} models`;
+        render();
+      } catch (err) {
+        status.textContent = "";
+        alertBox("Couldn't load models", (err instanceof Error ? err.message : String(err)).replace(/^Error invoking remote method '[^']+': (\w*Error: )?/, ""));
+      }
+    } }, icon("RefreshCw", 14), " Load models");
+    box.append(h("label", { class: "field" }, h("span", {}, "Model"), sel), h("div", { class: "row gap", style: "margin:-4px 0 8px" }, custom, load), status);
+    if (p.id === "openrouter") {
+      const fo = h("input", { type: "checkbox", checked: freeOnly }) as HTMLInputElement;
+      fo.addEventListener("change", () => { freeOnly = fo.checked; fillSelect(); });
+      box.append(h("label", { class: "check" }, fo, " Free models only"));
+    }
+
+    if (p.id === "ollama") {
+      const dl = h("select", { class: "input" }, ...p.suggested.map((m) => h("option", { value: m.id }, m.label ?? m.id))) as HTMLSelectElement;
+      const bar = h("div", { class: "dl-bar" }, h("span"));
+      const dlStatus = h("div", { class: "muted small" });
+      const go = h("button", { class: "btn", onclick: async () => {
+        const model = dl.value;
+        go.setAttribute("disabled", "");
+        bar.classList.add("on");
+        const off = window.api.onOllamaPull((pr) => {
+          if (pr.model !== model) return;
+          dlStatus.textContent = pr.progress != null && pr.progress < 1 ? `${pr.status} ${Math.round(pr.progress * 100)}%` : pr.status;
+          (bar.firstElementChild as HTMLElement).style.width = `${Math.round((pr.progress ?? 0) * 100)}%`;
+        });
+        try {
+          await window.api.pullOllamaModel(model, urls.ollama);
+          models.ollama = model;
+          toast(`${model} is ready to use`);
+          loaded.ollama = await window.api.listModels("ollama", { url: urls.ollama });
+          render();
+        } catch (err) {
+          dlStatus.textContent = "";
+          alertBox("Download failed", (err instanceof Error ? err.message : String(err)).replace(/^Error invoking remote method '[^']+': (\w*Error: )?/, ""));
+        } finally {
+          off();
+          go.removeAttribute("disabled");
+        }
+      } }, icon("Download", 14), " Download");
+      box.append(h("div", { class: "pane-sub", style: "margin-top:12px" }, "Download a free model"), h("div", { class: "row gap" }, dl, go), bar, dlStatus);
+    }
+    if (p.note) box.append(h("p", { class: "muted small" }, p.note));
+  };
+  provider.addEventListener("change", () => { current = provider.value; render(); });
+  render();
+
+  const el = h("div", { class: "opt-section" }, h("div", { class: "pane-sub" }, "AI Assistant"), h("label", { class: "field" }, h("span", {}, "Provider"), provider), box);
+  const save = async () => {
+    for (const id of Object.keys(pendingKeys)) {
+      try {
+        await saveKeyNow(id);
+      } catch (err) {
+        alertBox("Couldn't save the key", err instanceof Error ? err.message : String(err));
+      }
+    }
+    S.settings = await window.api.setSettings({ ai: { provider: current, models, urls, freeOnly } });
+  };
+  return { el, save };
 }
 
 // ---------- Templates gallery ----------
@@ -363,7 +451,8 @@ export async function finishMerge(format: "docx" | "pdf-docs") {
 export function showAbout() {
   openDialog("About", [
     h("img", { class: "about-logo", src: logoLockup, alt: "A.S.D Wordprocessing" }),
-    h("p", { class: "muted", style: "text-align:center" }, `Version ${__APP_VERSION__}`),
+    h("p", { class: "muted", style: "text-align:center" }, `Version ${__APP_VERSION__}  ·  `,
+      h("a", { href: "#", onclick: (e: Event) => { e.preventDefault(); import("./features/updates").then((m) => m.checkForUpdatesNow()); } }, "Check for updates")),
     h("p", {}, "A word processor for Windows with Word (.docx) support, templates, mail merge, track changes, comments and an AI writing assistant."),
     h("p", { class: "muted small" }, "Copyright © 2026 Alastair Duncan. Built with Electron and TipTap. Word is a trademark of Microsoft; this app is not affiliated with Microsoft."),
   ], undefined, { width: 460 });

@@ -2,7 +2,7 @@
 import { marked } from "marked";
 import { S } from "../state";
 import { h, icon, openDialog, popupMenu, toast } from "../ui/dom";
-import { CLAUDE_MODELS } from "../../shared/models";
+import { providerById } from "../../shared/providers";
 
 const SYSTEM = `You are the writing assistant built into a word processor.
 Write in British English unless the user's text clearly uses American English.
@@ -118,10 +118,13 @@ export function updateProviderBadge() {
   const el = document.getElementById("ai-provider");
   if (!el) return;
   const ai = S.settings.ai;
-  el.textContent =
-    ai.provider === "ollama"
-      ? `Local model (Ollama): ${ai.ollamaModel || "not chosen"}`
-      : `${CLAUDE_MODELS.find((m) => m.id === ai.anthropicModel)?.label ?? ai.anthropicModel}${ai.hasApiKey ? "" : " — add an API key in settings"}`;
+  const p = providerById(ai.provider);
+  const model = ai.models[p.id] || p.defaultModel;
+  const label = p.suggested.find((m) => m.id === model)?.label ?? model;
+  const missing = p.needsKey && !ai.keys[p.id] ? " — add an API key" : !model ? " — choose a model" : "";
+  el.textContent = `${p.label.replace(/ \(.*\)$/, "")}: ${label || "no model"}${missing}`;
+  el.title = "Click to change the AI provider or model";
+  el.onclick = () => import("../dialogs").then((m) => m.showOptions("ai"));
 }
 
 export function toggleAiPane(show?: boolean) {

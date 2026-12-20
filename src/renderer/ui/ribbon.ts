@@ -60,53 +60,152 @@ export async function loadSystemFonts() {
     if (!window.queryLocalFonts) return;
     const fonts = await window.queryLocalFonts();
     const families = [...new Set(fonts.map((f) => f.family))].sort((a, b) => a.localeCompare(b));
-    if (families.length) {
-      fontList = families;
-      const dl = document.getElementById("font-list");
-      if (dl) {
-        dl.innerHTML = "";
-        for (const f of fontList) dl.append(h("option", { value: f }));
-      }
-    }
+    if (families.length) fontList = families;
   } catch {
     /* permission refused: keep the common list */
   }
 }
 
-function fontFamilyBox(): HTMLElement {
-  const input = h("input", { class: "rb-input font-family", id: "font-family", list: "font-list", title: "Font", spellcheck: false });
-  const dl = h("datalist", { id: "font-list" }, ...fontList.map((f) => h("option", { value: f })));
-  const apply = () => {
-    const v = input.value.trim();
-    if (v) S.editor.chain().focus().setFontFamily(/\s/.test(v) ? `"${v}"` : v).run();
+/**
+ * An editable drop-down like Word's font boxes: type a value, or open the list
+ * with the arrow (or Alt+Down) and pick one. Filters as you type.
+ */
+function comboBox(opts: {
+  id: string;
+  className: string;
+  title: string;
+  items: () => string[];
+  renderItem?: (value: string) => HTMLElement | string;
+  onPick: (value: string) => void;
+}): HTMLElement {
+  const input = h("input", { class: `rb-input ${opts.className}`, id: opts.id, title: opts.title, spellcheck: false, autocomplete: "off" }) as HTMLInputElement;
+  const list = h("div", { class: "combo-list", role: "listbox" });
+  const arrow = h("button", { class: "combo-arrow", title: opts.title, tabindex: "-1" }, icon("ChevronDown", 12));
+  const wrap = h("div", { class: `rb-combo ${opts.className}-combo` }, input, arrow);
+  let open = false;
+  let active = -1;
+  let shown: string[] = [];
+  let typed = false;
+
+  const render = (filter: string) => {
+    const all = opts.items();
+    const f = filter.trim().toLowerCase();
+    shown = f && typed
+      ? [...all.filter((v) => v.toLowerCase().startsWith(f)), ...all.filter((v) => !v.toLowerCase().startsWith(f) && v.toLowerCase().includes(f))]
+      : all;
+    list.innerHTML = "";
+    shown.forEach((v, i) => {
+      const item = h("div", { class: "combo-item", role: "option", "data-i": String(i) }, opts.renderItem ? opts.renderItem(v) : v);
+      item.addEventListener("mousedown", (e) => {
+        e.preventDefault();
+        pick(v);
+      });
+      list.append(item);
+    });
+    if (!shown.length) list.append(h("div", { class: "combo-empty" }, "No matches"));
+    const cur = input.value.trim().toLowerCase();
+    active = typed ? (shown.length ? 0 : -1) : shown.findIndex((v) => v.toLowerCase() === cur);
+    highlight();
   };
-  input.addEventListener("change", apply);
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      apply();
+  const highlight = () => {
+    list.querySelectorAll(".combo-item").forEach((el, i) => el.classList.toggle("active", i === active));
+    (list.children[active] as HTMLElement | undefined)?.scrollIntoView({ block: "nearest" });
+  };
+  const show = () => {
+    if (!open) {
+      document.querySelectorAll(".combo-list").forEach((l) => l.remove());
+      const r = wrap.getBoundingClientRect();
+      Object.assign(list.style, { left: `${r.left}px`, top: `${r.bottom + 1}px`, minWidth: `${Math.max(r.width, opts.className === "font-family" ? 240 : 60)}px` });
+      document.body.append(list);
+      open = true;
+    }
+    render(input.value);
+    // Centre the current value in the list the first time it opens.
+    (list.children[active] as HTMLElement | undefined)?.scrollIntoView({ block: "center" });
+  };
+  const hide = () => {
+    list.remove();
+    open = false;
+    typed = false;
+  };
+  const pick = (v: string) => {
+    input.value = v;
+    hide();
+    opts.onPick(v);
+  };
+
+  arrow.addEventListener("mousedown", (e) => {
+    e.preventDefault();
+    if (open) hide();
+    else {
+      typed = false;
+      input.focus();
+      input.select();
+      show();
     }
   });
+  input.addEventListener("mousedown", () => {
+    if (!open) setTimeout(() => { typed = false; show(); }, 0);
+  });
   input.addEventListener("focus", () => input.select());
-  return h("div", { class: "rb-combo" }, input, dl);
+  input.addEventListener("blur", () => setTimeout(hide, 120));
+  input.addEventListener("input", () => {
+    typed = true;
+    if (!open) show();
+    else render(input.value);
+  });
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "ArrowDown" || e.key === "ArrowUp") {
+      e.preventDefault();
+      if (!open) {
+        show();
+        return;
+      }
+      if (!shown.length) return;
+      active = e.key === "ArrowDown" ? Math.min(shown.length - 1, active + 1) : Math.max(0, active - 1);
+      highlight();
+      input.value = shown[active];
+      input.select();
+    } else if (e.key === "Enter") {
+      e.preventDefault();
+      const v = open && active >= 0 && typed ? shown[active] : input.value.trim();
+      if (v) pick(v);
+      else hide();
+    } else if (e.key === "Escape") {
+      e.preventDefault();
+      hide();
+      S.editor.commands.focus();
+    } else if (e.key === "Tab") {
+      hide();
+    }
+  });
+  window.addEventListener("resize", hide);
+  return wrap;
+}
+
+function fontFamilyBox(): HTMLElement {
+  return comboBox({
+    id: "font-family",
+    className: "font-family",
+    title: "Font",
+    items: () => fontList,
+    renderItem: (v) => h("span", { style: `font-family:"${v.replace(/"/g, "")}", "Segoe UI", sans-serif;font-size:14px` }, v),
+    onPick: (v) => S.editor.chain().focus().setFontFamily(/\s/.test(v) ? `"${v}"` : v).run(),
+  });
 }
 
 function fontSizeBox(): HTMLElement {
-  const input = h("input", { class: "rb-input font-size", id: "font-size", list: "size-list", title: "Font size" });
-  const dl = h("datalist", { id: "size-list" }, ...FONT_SIZES.map((s) => h("option", { value: String(s) })));
-  const apply = () => {
-    const v = parseFloat(input.value);
-    if (v > 0 && v < 1600) S.editor.chain().focus().setFontSize(`${v}pt`).run();
-  };
-  input.addEventListener("change", apply);
-  input.addEventListener("keydown", (e) => {
-    if (e.key === "Enter") {
-      e.preventDefault();
-      apply();
-    }
+  return comboBox({
+    id: "font-size",
+    className: "font-size",
+    title: "Font size",
+    items: () => FONT_SIZES.map(String),
+    onPick: (raw) => {
+      const v = parseFloat(raw);
+      if (v > 0 && v < 1600) S.editor.chain().focus().setFontSize(`${v}pt`).run();
+      else S.editor.commands.focus();
+    },
   });
-  input.addEventListener("focus", () => input.select());
-  return h("div", { class: "rb-combo small" }, input, dl);
 }
 
 const PALETTE = [
@@ -281,7 +380,7 @@ export const TABS: Tab[] = [
       group("Show", stack(cmdButton("view.nav"), cmdButton("rev.showComments", "small", "Comments"), cmdButton("para.marks", "small", "Formatting Marks"))),
       group("Zoom", cmdButton("view.zoom100", "big", "100%"), stack(cmdButton("view.zoomIn"), cmdButton("view.zoomOut"), cmdButton("view.pageWidth"))),
       group("Appearance", cmdButton("view.dark", "big", "Dark Mode")),
-      group("Commands", cmdButton("view.palette", "big", "Command Palette"), cmdButton("help.shortcuts", "big", "Shortcuts")),
+      group("Commands", cmdButton("view.palette", "big", "Command Palette"), cmdButton("help.shortcuts", "big", "Shortcuts"), cmdButton("help.updates", "big", "Check for Updates")),
     ],
   },
   {

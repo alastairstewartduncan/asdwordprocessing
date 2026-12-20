@@ -140,6 +140,7 @@ async function boot() {
   ops.markDirty(false);
   refreshNow();
   loadSystemFonts();
+  import("./features/updates").then((m) => m.initUpdates());
   updateProviderBadge();
   const splash = document.getElementById("splash");
   if (splash) {
