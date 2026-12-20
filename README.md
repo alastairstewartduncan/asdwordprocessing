@@ -1,0 +1,83 @@
+# ASD Word Processor
+
+A Windows word processor with a familiar ribbon layout, Microsoft Word (.docx) support, letter templates, mail merge, track changes, comments and a built-in AI writing assistant.
+
+## Features
+
+**Writing and formatting**
+- Ribbon with Home, Insert, Design, Layout, References, Mailings, Review, View and AI tabs, a quick access toolbar, a File backstage and a status bar with word count and zoom.
+- Fonts from your PC, sizes, bold/italic/underline/strike, subscript/superscript, text colour and highlight, Format Painter.
+- Styles gallery (Normal, Headings 1–4, Quote, Code), bullets and numbering, alignment, line spacing.
+- Document styles (Classic, Modern, Professional, Elegant, Clean, Typewriter) that set fonts and heading colours.
+- Tables (insert grid, add/delete rows and columns, merge/split, header row), pictures (resizable), links, symbols, dates, horizontal lines.
+- Page setup: A4, Letter, Legal, A5, portrait/landscape, margin presets, one to three columns, page breaks.
+- Headers and footers with page numbers (`{PAGE}` and `{PAGES}`), and a table of contents built from your headings.
+
+**Files**
+- Open: Word (.docx), HTML, Markdown and plain text. Drag a file onto the window to open it.
+- Save and export: Word (.docx), PDF, OpenDocument (.odt), Rich Text (.rtf), HTML, Markdown and plain text.
+- Print with your page size, orientation and margins.
+- Word exports keep headings, lists, tables, images, links, fonts, colours, page setup, headers/footers, **comments and tracked changes**.
+
+**Review**
+- Track changes (insertions and deletions with author and time), accept/reject one or all, previous/next change.
+- Comments pane with edit and resolve.
+- UK English spellcheck with right-click suggestions.
+- Word count with Flesch reading ease and grade level.
+
+**AI assistant** (Ctrl+Shift+A)
+- Improve writing, fix spelling and grammar, shorter/longer, more formal/friendly, plain English, summarise, continue writing, change tone, translate.
+- Turn bullet points or notes into a letter, or draft anything from a prompt.
+- Grammar & style checker that explains each suggestion, and an AI thesaurus (Shift+F7).
+- Works with Claude (Anthropic API key, stored encrypted with Windows data protection) or fully offline with a local [Ollama](https://ollama.com) model.
+
+**Templates and mail merge**
+- Formal, business, cover, complaint and resignation letters, memo, invoice, report and CV templates.
+- Mail merge: load recipients from CSV or Excel (.xlsx), insert `{{Field}}` placeholders, preview each record and merge into one Word document.
+
+**Safety and speed**
+- AutoSave (for documents already saved as .docx, .odt or .html), crash recovery and version history (a snapshot on every save, last 50 kept).
+- Command palette (Ctrl+Shift+P), Navigation pane with search and headings (Ctrl+F), Find & Replace (Ctrl+H), focus mode (Ctrl+Shift+F), dark mode, full screen.
+
+## Install
+
+Download the latest installer (`ASD Word Processor-Setup-x.y.z.exe`) or the portable `.exe` from the **Actions** tab (latest "Build Windows app" run ▸ Artifacts) or from **Releases** once a version is tagged.
+
+The installer isn't code-signed yet, so Windows SmartScreen may warn you the first time. Choose **More info ▸ Run anyway**.
+
+## Set up the AI assistant
+
+1. Open **File ▸ Options** (or **AI ▸ AI Settings**).
+2. For Claude: choose a model and paste an API key from [console.anthropic.com](https://console.anthropic.com).
+3. For offline use: install Ollama, run `ollama pull llama3.2`, then choose **Ollama** and click **Find models**.
+
+## Develop
+
+Requires Node.js 22+.
+
+```bash
+npm install
+npm run dev          # build and launch the app
+npm test             # unit tests (docx/odt/rtf export, mail merge, readability)
+npm run test:e2e     # launches the app and exercises the UI (Linux needs xvfb-run)
+npm run dist         # build the Windows installer into release/ (run on Windows)
+```
+
+Project layout:
+
+| Path | What's there |
+| --- | --- |
+| `src/main` | Electron main process: window, file dialogs, printing/PDF, settings, AI calls |
+| `src/preload` | The safe bridge between the page and the main process |
+| `src/renderer` | The app UI: ribbon, editor, panes, dialogs |
+| `src/renderer/editor` | TipTap editor setup, page breaks, TOC, comments, track changes, search |
+| `src/renderer/io` | Importers and the .docx/.odt/.rtf/.html/.md exporters |
+| `test` | Unit tests and the end-to-end smoke test |
+
+## Known limitations
+
+- The on-screen page view marks page boundaries but doesn't reflow content page by page; printing and PDF export paginate properly.
+- Opening .docx keeps text, headings, lists, tables, images, links and page size, but not every Word formatting detail (for example custom fonts and colours, comments and tracked changes are not read back in yet). Old `.doc` files need converting to `.docx` first.
+- Printing uses the system print dialog; page numbers appear in PDF and Word exports.
+
+Word is a trademark of Microsoft Corporation. This project is not affiliated with Microsoft.

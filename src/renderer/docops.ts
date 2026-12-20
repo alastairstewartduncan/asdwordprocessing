@@ -1,0 +1,317 @@
+// Opening, saving, exporting, printing, autosave, recovery and version history.
+import type { JSONContent } from "@tiptap/core";
+import { DOMSerializer } from "@tiptap/pm/model";
+import { EditorState } from "@tiptap/pm/state";
+import type { SaveFormat } from "../shared/types";
+import { S, docKey } from "./state";
+import { defaultDocSettings, type DocSettings, type ImageInfo } from "./doc/model";
+import { exportDocx } from "./io/docx-export";
+import { exportHtml, exportMarkdown, exportOdt, exportRtf } from "./io/exporters";
+import { importFile } from "./io/importers";
+import { TEMPLATES, type Template } from "./features/templates";
+import { alertBox, h, openDialog, toast } from "./ui/dom";
+
+// ---------- images ----------
+
+const imageSizes = new Map<string, ImageInfo>();
+
+function loadSize(src: string): Promise<void> {
+  if (imageSizes.has(src)) return Promise.resolve();
+  return new Promise((resolve) => {
+    const img = new Image();
+    img.onload = () => {
+      imageSizes.set(src, { width: img.naturalWidth || 400, height: img.naturalHeight || 300 });
+      resolve();
+    };
+    img.onerror = () => resolve();
+    img.src = src;
+  });
+}
+
+async function ensureImageSizes(doc: JSONContent) {
+  const srcs: string[] = [];
+  const walk = (n: JSONContent) => {
+    if (n.type === "image" && n.attrs?.src) srcs.push(n.attrs.src);
+    n.content?.forEach(walk);
+  };
+  walk(doc);
+  await Promise.all(srcs.map(loadSize));
+}
+
+const sizer = (src: string) => imageSizes.get(src);
+
+// ---------- dirty state ----------
+
+export function markDirty(dirty = true) {
+  S.dirty = dirty;
+  window.api.setDirty(dirty, S.file.name);
+  S.refresh();
+}
+
+/** Returns false if the user cancelled. */
+export async function confirmLoseChanges(): Promise<boolean> {
+  if (!S.dirty) return true;
+  const choice = await window.api.confirmDiscard();
+  if (choice === "cancel") return false;
+  if (choice === "save") return saveDocument();
+  return true;
+}
+
+// ---------- load ----------
+
+export function loadContent(content: string | JSONContent, doc: DocSettings, file: typeof S.file) {
+  S.doc = doc;
+  S.file = file;
+  S.editor.commands.setTrackChanges(false);
+  S.editor.commands.clearSearch();
+  S.editor.commands.setContent(content, { emitUpdate: false });
+  // Typing a fresh document shouldn't be undone back into the previous one.
+  const view = S.editor.view;
+  const state = view.state;
+  S.editor.view.updateState(
+    EditorState.create({
+      doc: state.doc,
+      plugins: state.plugins,
+      selection: state.selection,
+    }),
+  );
+  S.editor.commands.focus("start");
+  markDirty(false);
+}
+
+export async function newDocument(template?: Template) {
+  if (!(await confirmLoseChanges())) return;
+  const t = template ?? TEMPLATES[0];
+  const name = t.id === "blank" ? `Document${++S.untitledCounter}` : `${t.name}`;
+  const doc = defaultDocSettings(S.settings.defaultPage, t.id === "blank" ? S.settings.defaultTheme : t.theme);
+  doc.author = S.settings.authorName;
+  loadContent(t.html(), doc, { path: null, name, format: "docx" });
+  if (/data-toc/.test(t.html())) setTimeout(() => S.editor.commands.refreshTableOfContents(), 0);
+}
+
+export async function openDocument(path?: string) {
+  if (!(await confirmLoseChanges())) return;
+  try {
+    const file = await window.api.openFile(path);
+    if (!file) return;
+    const result = await importFile(file);
+    const doc = defaultDocSettings(S.settings.defaultPage, S.settings.defaultTheme);
+    if (result.page) doc.page = { ...doc.page, ...result.page, margins: { ...doc.page.margins, ...(result.page.margins ?? {}) } };
+    if (result.header) doc.header = result.header;
+    if (result.footer) {
+      doc.footer = result.footer;
+      doc.pageNumbers = /\{PAGE\}/.test(result.footer);
+    }
+    doc.title = file.name.replace(/\.[^.]+$/, "");
+    loadContent(result.html || "<p></p>", doc, { path: file.path, name: file.name, format: file.format });
+    S.refresh();
+    window.api.addRecent(file.path);
+    if (result.warnings.length) toast(`Opened with ${result.warnings.length} formatting note(s); some Word features may look different.`, 4000);
+  } catch (err) {
+    alertBox("Couldn't open the file", err instanceof Error ? err.message : String(err));
+  }
+}
+
+// ---------- serialise ----------
+
+export async function serialise(format: SaveFormat, json: JSONContent = S.editor.getJSON(), doc: DocSettings = S.doc): Promise<{ data: string; encoding: "base64" | "utf8" }> {
+  await ensureImageSizes(json);
+  switch (format) {
+    case "docx":
+      return { data: await exportDocx(json, doc, sizer), encoding: "base64" };
+    case "odt":
+      return { data: await exportOdt(json, doc, sizer), encoding: "base64" };
+    case "rtf":
+      return { data: exportRtf(json, doc), encoding: "utf8" };
+    case "html":
+      return { data: exportHtml(htmlFor(json), doc), encoding: "utf8" };
+    case "md":
+      return { data: exportMarkdown(htmlFor(json)), encoding: "utf8" };
+    case "txt":
+      return { data: textFor(json), encoding: "utf8" };
+  }
+}
+
+function htmlFor(json: JSONContent) {
+  const node = S.editor.schema.nodeFromJSON(json);
+  const div = document.createElement("div");
+  div.append(DOMSerializer.fromSchema(S.editor.schema).serializeFragment(node.content));
+  return div.innerHTML;
+}
+
+function textFor(json: JSONContent) {
+  const node = S.editor.schema.nodeFromJSON(json);
+  return node.textBetween(0, node.content.size, "\n\n", "\n");
+}
+
+// ---------- save / export ----------
+
+const LOSSY_SAVE: SaveFormat[] = ["md", "txt"];
+
+export async function saveDocument(saveAs = false, format?: SaveFormat): Promise<boolean> {
+  const target = format ?? S.file.format;
+  const askPath = saveAs || !S.file.path || target !== S.file.format;
+  try {
+    const { data, encoding } = await serialise(target);
+    const res = await window.api.saveFile({
+      path: askPath ? null : S.file.path,
+      suggestedName: S.file.name,
+      format: target,
+      data,
+      encoding,
+    });
+    if (!res) return false;
+    S.file = { path: res.path, name: res.name, format: res.format };
+    if (!S.doc.title) S.doc.title = res.name.replace(/\.[^.]+$/, "");
+    markDirty(false);
+    window.api.addRecent(res.path);
+    window.api.addVersion(docKey(), snapshot());
+    window.api.writeRecovery(null);
+    toast(`Saved ${res.name}`);
+    if (LOSSY_SAVE.includes(res.format)) toast(`Saved as ${res.format.toUpperCase()}: formatting such as fonts and colours isn't kept in this format.`, 4500);
+    return true;
+  } catch (err) {
+    alertBox("Couldn't save", err instanceof Error ? err.message : String(err));
+    return false;
+  }
+}
+
+export async function exportDocument(format: SaveFormat | "pdf") {
+  if (format === "pdf") return exportPdf();
+  try {
+    const { data, encoding } = await serialise(format);
+    const res = await window.api.saveFile({ path: null, suggestedName: S.file.name, format, data, encoding });
+    if (res) toast(`Exported ${res.name}`);
+  } catch (err) {
+    alertBox("Couldn't export", err instanceof Error ? err.message : String(err));
+  }
+}
+
+export function applyPrintCss() {
+  let style = document.getElementById("page-css") as HTMLStyleElement | null;
+  if (!style) {
+    style = document.createElement("style");
+    style.id = "page-css";
+    document.head.append(style);
+  }
+  const p = S.doc.page;
+  style.textContent = `@page { size: ${p.size} ${p.orientation}; margin: ${p.margins.top}mm ${p.margins.right}mm ${p.margins.bottom}mm ${p.margins.left}mm; }`;
+}
+
+export async function exportPdf() {
+  applyPrintCss();
+  document.body.classList.add("printing");
+  try {
+    const path = await window.api.exportPdf({
+      suggestedName: S.file.name,
+      page: S.doc.page,
+      title: S.doc.title,
+      pageNumbers: S.doc.pageNumbers || /\{PAGE\}/.test(S.doc.footer),
+    });
+    if (path) toast("PDF exported");
+  } finally {
+    document.body.classList.remove("printing");
+  }
+}
+
+export async function printDocument() {
+  applyPrintCss();
+  document.body.classList.add("printing");
+  try {
+    await window.api.print(S.doc.page);
+  } finally {
+    document.body.classList.remove("printing");
+  }
+}
+
+// ---------- autosave, recovery, versions ----------
+
+export function snapshot() {
+  return JSON.stringify({ v: 1, content: S.editor.getJSON(), doc: S.doc, file: S.file, savedAt: new Date().toISOString() });
+}
+
+export function restoreSnapshot(json: string, asCopy = false) {
+  const snap = JSON.parse(json);
+  const file = asCopy ? { path: null, name: `${snap.file?.name ?? "Recovered"} (recovered)`, format: "docx" as SaveFormat } : snap.file;
+  loadContent(snap.content, { ...defaultDocSettings(S.settings.defaultPage), ...snap.doc }, file);
+  markDirty(true);
+}
+
+let recoveryTimer: number | undefined;
+let autosaveTimer: number | undefined;
+
+export function scheduleBackgroundSaves() {
+  clearTimeout(recoveryTimer);
+  recoveryTimer = window.setTimeout(() => {
+    if (S.dirty) window.api.writeRecovery(snapshot());
+  }, 3000);
+  clearTimeout(autosaveTimer);
+  if (S.settings.autosave && S.file.path && (S.file.format === "docx" || S.file.format === "odt" || S.file.format === "html")) {
+    autosaveTimer = window.setTimeout(async () => {
+      if (!S.dirty || !S.file.path) return;
+      const { data, encoding } = await serialise(S.file.format);
+      await window.api.saveFile({ path: S.file.path, format: S.file.format, data, encoding });
+      markDirty(false);
+      window.api.writeRecovery(null);
+      document.getElementById("autosave-state")!.textContent = "Saved";
+    }, 30000);
+  }
+}
+
+export async function checkRecovery() {
+  const json = await window.api.readRecovery();
+  if (!json) return;
+  let snap: { file?: { name?: string }; savedAt?: string };
+  try {
+    snap = JSON.parse(json);
+  } catch {
+    window.api.writeRecovery(null);
+    return;
+  }
+  const d = openDialog(
+    "Document Recovery",
+    [
+      h("p", {}, "ASD Word Processor closed before your work was saved. A recovered copy is available:"),
+      h("p", {}, h("strong", {}, snap.file?.name ?? "Document"), ` — ${snap.savedAt ? new Date(snap.savedAt).toLocaleString("en-GB") : ""}`),
+    ],
+    [
+      { label: "Discard", value: "discard" },
+      { label: "Restore", value: "restore", primary: true },
+    ],
+    { width: 440 },
+  );
+  const v = await d.result;
+  if (v === "restore") restoreSnapshot(json, true);
+  if (v === "discard") window.api.writeRecovery(null);
+}
+
+export async function showVersionHistory() {
+  const versions = await window.api.listVersions(docKey());
+  const list = h("div", { class: "version-list" });
+  if (!versions.length) list.append(h("p", { class: "muted" }, "No saved versions yet. A version is kept each time you save (up to 50)."));
+  let d: ReturnType<typeof openDialog> | null = null;
+  for (const v of versions) {
+    list.append(
+      h(
+        "div",
+        { class: "version-row" },
+        h("span", {}, new Date(v.date).toLocaleString("en-GB", { dateStyle: "medium", timeStyle: "short" })),
+        h("span", { class: "muted" }, `${Math.max(1, Math.round(v.size / 1024))} KB`),
+        h("button", {
+          class: "btn",
+          onclick: async () => {
+            const json = await window.api.getVersion(docKey(), v.id);
+            if (!json) return;
+            d?.close();
+            if (!(await confirmLoseChanges())) return;
+            const snap = JSON.parse(json);
+            loadContent(snap.content, { ...S.doc, ...snap.doc }, S.file);
+            markDirty(true);
+            toast("Version restored. Save to keep it.");
+          },
+        }, "Restore"),
+      ),
+    );
+  }
+  d = openDialog(`Version History — ${S.file.name}`, list, undefined, { width: 480 });
+}

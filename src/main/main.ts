@@ -1,0 +1,414 @@
+import { app, BrowserWindow, dialog, ipcMain, Menu, shell, session, type MenuItemConstructorOptions } from "electron";
+import { createHash } from "node:crypto";
+import { promises as fs } from "node:fs";
+import path from "node:path";
+import type { AiRequest, DocFormat, OpenedFile, PageSetup, PdfRequest, SaveRequest, MenuCommand, SaveFormat } from "../shared/types";
+import { addRecent, getRecent, getSettings, setApiKey, updateSettings } from "./settings";
+import { listOllamaModels, streamAi } from "./ai";
+
+const isE2E = !!process.env.ASD_E2E_DIR;
+let win: BrowserWindow | null = null;
+let dirty = false;
+let forceClose = false;
+const aiJobs = new Map<string, AbortController>();
+
+const FORMAT_BY_EXT: Record<string, DocFormat> = {
+  ".docx": "docx", ".html": "html", ".htm": "html", ".md": "md", ".markdown": "md", ".txt": "txt",
+};
+
+const PAGE_SIZES_MM: Record<PageSetup["size"], [number, number]> = {
+  A4: [210, 297], Letter: [215.9, 279.4], Legal: [215.9, 355.6], A5: [148, 210],
+};
+
+function send(cmd: MenuCommand) {
+  win?.webContents.send("menu", cmd);
+}
+
+// ---------- window ----------
+
+function createWindow() {
+  win = new BrowserWindow({
+    width: 1400,
+    height: 900,
+    minWidth: 900,
+    minHeight: 600,
+    title: "ASD Word Processor",
+    backgroundColor: "#e9eaee",
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, "preload.js"),
+      contextIsolation: true,
+      nodeIntegration: false,
+      sandbox: true,
+      spellcheck: true,
+    },
+  });
+
+  win.loadFile(path.join(__dirname, "../renderer/index.html"));
+  win.once("ready-to-show", () => {
+    win?.maximize();
+    win?.show();
+  });
+
+  // Links open in the user's browser, never inside the app.
+  win.webContents.setWindowOpenHandler(({ url }) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    return { action: "deny" };
+  });
+  win.webContents.on("will-navigate", (e, url) => {
+    if (!url.startsWith("file://")) {
+      e.preventDefault();
+      if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+    }
+  });
+
+  // Right-click menu with spelling suggestions.
+  win.webContents.on("context-menu", (_e, params) => {
+    const items: MenuItemConstructorOptions[] = [];
+    for (const s of params.dictionarySuggestions.slice(0, 6)) {
+      items.push({ label: s, click: () => win?.webContents.replaceMisspelling(s) });
+    }
+    if (params.misspelledWord) {
+      items.push({
+        label: "Add to dictionary",
+        click: () => win?.webContents.session.addWordToSpellCheckerDictionary(params.misspelledWord),
+      });
+      items.push({ type: "separator" });
+    }
+    if (params.isEditable) {
+      items.push({ role: "cut" }, { role: "copy" }, { role: "paste" }, { type: "separator" }, { role: "selectAll" });
+    } else if (params.selectionText) {
+      items.push({ role: "copy" });
+    }
+    if (!app.isPackaged) items.push({ type: "separator" }, { label: "Inspect", click: () => win?.webContents.inspectElement(params.x, params.y) });
+    if (items.length) Menu.buildFromTemplate(items).popup();
+  });
+
+  win.on("close", async (e) => {
+    if (forceClose || !dirty || isE2E) return;
+    e.preventDefault();
+    const choice = await askDiscard();
+    if (choice === "discard") {
+      forceClose = true;
+      win?.close();
+    } else if (choice === "save") {
+      send("saveAndClose");
+    }
+  });
+  win.on("closed", () => (win = null));
+}
+
+async function askDiscard(): Promise<"save" | "discard" | "cancel"> {
+  if (!win) return "discard";
+  const { response } = await dialog.showMessageBox(win, {
+    type: "warning",
+    buttons: ["Save", "Don't Save", "Cancel"],
+    defaultId: 0,
+    cancelId: 2,
+    title: "Unsaved changes",
+    message: "Do you want to save your changes to this document?",
+    detail: "Your changes will be lost if you don't save them.",
+  });
+  return (["save", "discard", "cancel"] as const)[response];
+}
+
+// ---------- file helpers ----------
+
+function e2ePath(name: string) {
+  return path.join(process.env.ASD_E2E_DIR!, name);
+}
+
+async function readDoc(filePath: string): Promise<OpenedFile> {
+  const ext = path.extname(filePath).toLowerCase();
+  if (ext === ".doc") {
+    throw new Error("Old .doc files (Word 97–2003) can't be opened. Open the file in Word and save it as .docx first.");
+  }
+  const format = FORMAT_BY_EXT[ext];
+  if (!format) throw new Error(`Unsupported file type: ${ext || "(none)"}`);
+  const buf = await fs.readFile(filePath);
+  return {
+    path: filePath,
+    name: path.basename(filePath),
+    format,
+    data: format === "docx" ? buf.toString("base64") : buf.toString("utf8"),
+    encoding: format === "docx" ? "base64" : "utf8",
+  };
+}
+
+const FILTERS: Record<SaveFormat | "pdf", Electron.FileFilter> = {
+  odt: { name: "OpenDocument Text", extensions: ["odt"] },
+  rtf: { name: "Rich Text Format", extensions: ["rtf"] },
+  docx: { name: "Word Document", extensions: ["docx"] },
+  pdf: { name: "PDF", extensions: ["pdf"] },
+  html: { name: "Web Page", extensions: ["html", "htm"] },
+  md: { name: "Markdown", extensions: ["md"] },
+  txt: { name: "Plain Text", extensions: ["txt"] },
+};
+
+function withExt(name: string, ext: string) {
+  return name.replace(/\.[^.\\/]+$/, "") + "." + ext;
+}
+
+function mmToIn(mm: number) {
+  return mm / 25.4;
+}
+
+// ---------- IPC ----------
+
+function registerIpc() {
+  ipcMain.handle("file:open", async (_e, filePath?: string) => {
+    let target = filePath;
+    if (!target) {
+      const res = await dialog.showOpenDialog(win!, {
+        title: "Open",
+        properties: ["openFile"],
+        filters: [
+          { name: "All Documents", extensions: ["docx", "html", "htm", "md", "markdown", "txt"] },
+          FILTERS.docx, FILTERS.html, FILTERS.md, FILTERS.txt,
+        ],
+      });
+      if (res.canceled || !res.filePaths[0]) return null;
+      target = res.filePaths[0];
+    }
+    return readDoc(target);
+  });
+
+  ipcMain.handle("file:save", async (_e, req: SaveRequest) => {
+    let target = req.path ?? null;
+    if (!target) {
+      const suggested = withExt(req.suggestedName || "Document", req.format);
+      if (isE2E) target = e2ePath(suggested);
+      else {
+        const res = await dialog.showSaveDialog(win!, {
+          title: "Save As",
+          defaultPath: suggested,
+          filters: [FILTERS[req.format]],
+        });
+        if (res.canceled || !res.filePath) return null;
+        target = res.filePath;
+      }
+    }
+    const buf = req.encoding === "base64" ? Buffer.from(req.data, "base64") : Buffer.from(req.data, "utf8");
+    await fs.writeFile(target, buf);
+    return { path: target, name: path.basename(target), format: req.format };
+  });
+
+  ipcMain.handle("file:exportPdf", async (_e, req: PdfRequest) => {
+    const suggested = withExt(req.suggestedName || "Document", "pdf");
+    let target: string;
+    if (isE2E) target = e2ePath(suggested);
+    else {
+      const res = await dialog.showSaveDialog(win!, { title: "Export PDF", defaultPath: suggested, filters: [FILTERS.pdf] });
+      if (res.canceled || !res.filePath) return null;
+      target = res.filePath;
+    }
+    const m = req.page.margins;
+    // The page margins are painted with the window background, so make it white while printing.
+    win!.setBackgroundColor("#ffffff");
+    const pdf = await win!.webContents.printToPDF({
+      pageSize: req.page.size,
+      landscape: req.page.orientation === "landscape",
+      printBackground: true,
+      margins: { top: mmToIn(m.top), bottom: mmToIn(m.bottom), left: mmToIn(m.left), right: mmToIn(m.right) },
+      displayHeaderFooter: req.pageNumbers,
+      headerTemplate: "<span></span>",
+      footerTemplate:
+        '<div style="width:100%;font-size:9px;color:#666;text-align:center;font-family:Segoe UI,Arial,sans-serif">' +
+        'Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>',
+    });
+    win!.setBackgroundColor("#e9eaee");
+    await fs.writeFile(target, pdf);
+    if (!isE2E) shell.openPath(target);
+    return target;
+  });
+
+  ipcMain.handle("file:print", async (_e, page: PageSetup) => {
+    const [w, h] = PAGE_SIZES_MM[page.size];
+    win!.setBackgroundColor("#ffffff");
+    return new Promise<boolean>((resolve) => {
+      win!.webContents.print(
+        {
+          silent: false,
+          printBackground: true,
+          landscape: page.orientation === "landscape",
+          pageSize: { width: Math.round(w * 1000), height: Math.round(h * 1000) },
+        },
+        (success) => {
+          win?.setBackgroundColor("#e9eaee");
+          resolve(success);
+        },
+      );
+    });
+  });
+
+  ipcMain.handle("file:pickImage", async () => {
+    const res = await dialog.showOpenDialog(win!, {
+      title: "Insert Picture",
+      properties: ["openFile"],
+      filters: [{ name: "Images", extensions: ["png", "jpg", "jpeg", "gif", "bmp", "webp"] }],
+    });
+    if (res.canceled || !res.filePaths[0]) return null;
+    const p = res.filePaths[0];
+    const ext = path.extname(p).slice(1).toLowerCase();
+    const mime = ext === "jpg" ? "jpeg" : ext;
+    const data = await fs.readFile(p);
+    return { name: path.basename(p), dataUrl: `data:image/${mime};base64,${data.toString("base64")}` };
+  });
+
+  ipcMain.handle("settings:get", () => getSettings());
+  ipcMain.handle("settings:set", async (_e, patch) => {
+    const s = await updateSettings(patch);
+    if (patch.spellcheckLanguage) applySpellcheck(patch.spellcheckLanguage);
+    return s;
+  });
+  ipcMain.handle("settings:setApiKey", async (_e, key: string | null) => {
+    await setApiKey(key);
+    return getSettings();
+  });
+  ipcMain.handle("ai:ollamaModels", (_e, url: string) => listOllamaModels(url));
+
+  ipcMain.on("ai:start", (e, req: AiRequest) => {
+    const ctrl = new AbortController();
+    aiJobs.set(req.id, ctrl);
+    const reply = (msg: unknown) => {
+      if (!e.sender.isDestroyed()) e.sender.send("ai:event", msg);
+    };
+    streamAi(req, ctrl.signal, (text) => reply({ id: req.id, type: "text", text }))
+      .then(() => reply({ id: req.id, type: "done" }))
+      .catch((err: unknown) => {
+        if (ctrl.signal.aborted) reply({ id: req.id, type: "done" });
+        else reply({ id: req.id, type: "error", message: friendlyError(err) });
+      })
+      .finally(() => aiJobs.delete(req.id));
+  });
+  ipcMain.on("ai:cancel", (_e, id: string) => aiJobs.get(id)?.abort());
+
+  ipcMain.on("doc:dirty", (_e, isDirty: boolean, title: string) => {
+    dirty = isDirty;
+    win?.setTitle(`${isDirty ? "• " : ""}${title} – ASD Word Processor`);
+  });
+  ipcMain.handle("doc:confirmDiscard", () => askDiscard());
+  ipcMain.handle("doc:addRecent", (_e, p: string) => addRecent(p));
+  ipcMain.handle("doc:getRecent", () => getRecent());
+  ipcMain.on("win:fullscreen", () => win?.setFullScreen(!win.isFullScreen()));
+
+  ipcMain.handle("file:pickData", async () => {
+    const res = await dialog.showOpenDialog(win!, {
+      title: "Choose mail merge data",
+      properties: ["openFile"],
+      filters: [{ name: "Spreadsheet or CSV", extensions: ["csv", "xlsx", "tsv"] }],
+    });
+    if (res.canceled || !res.filePaths[0]) return null;
+    const buf = await fs.readFile(res.filePaths[0]);
+    return { name: path.basename(res.filePaths[0]), data: buf.toString("base64") };
+  });
+
+  const recoveryFile = () => path.join(app.getPath("userData"), "recovery.json");
+  ipcMain.handle("recovery:write", async (_e, json: string | null) => {
+    if (json === null) await fs.rm(recoveryFile(), { force: true });
+    else await fs.writeFile(recoveryFile(), json, "utf8");
+  });
+  ipcMain.handle("recovery:read", async () => {
+    try {
+      return await fs.readFile(recoveryFile(), "utf8");
+    } catch {
+      return null;
+    }
+  });
+
+  const versionDir = (key: string) =>
+    path.join(app.getPath("userData"), "versions", createHash("sha1").update(key).digest("hex").slice(0, 16));
+  ipcMain.handle("versions:add", async (_e, key: string, json: string) => {
+    const dir = versionDir(key);
+    await fs.mkdir(dir, { recursive: true });
+    await fs.writeFile(path.join(dir, `${Date.now()}.json`), json, "utf8");
+    const files = (await fs.readdir(dir)).filter((f) => f.endsWith(".json")).sort();
+    for (const old of files.slice(0, Math.max(0, files.length - 50))) await fs.rm(path.join(dir, old), { force: true });
+  });
+  ipcMain.handle("versions:list", async (_e, key: string) => {
+    try {
+      const dir = versionDir(key);
+      const files = (await fs.readdir(dir)).filter((f) => /^\d+\.json$/.test(f)).sort().reverse();
+      return Promise.all(
+        files.map(async (f) => ({ id: f, date: new Date(parseInt(f, 10)).toISOString(), size: (await fs.stat(path.join(dir, f))).size })),
+      );
+    } catch {
+      return [];
+    }
+  });
+  ipcMain.handle("versions:get", async (_e, key: string, id: string) => {
+    if (!/^\d+\.json$/.test(id)) return null;
+    try {
+      return await fs.readFile(path.join(versionDir(key), id), "utf8");
+    } catch {
+      return null;
+    }
+  });
+  ipcMain.on("win:close", () => {
+    forceClose = true;
+    win?.close();
+  });
+  ipcMain.on("shell:openExternal", (_e, url: string) => {
+    if (/^https?:\/\//i.test(url)) shell.openExternal(url);
+  });
+}
+
+function friendlyError(err: unknown): string {
+  const status = (err as { status?: number })?.status;
+  if (status === 401) return "The Anthropic API key was rejected. Check it in AI ▸ AI Settings.";
+  if (status === 429) return "Too many requests right now. Wait a moment and try again.";
+  if (status && status >= 500) return "The AI service is having trouble. Try again shortly.";
+  const msg = err instanceof Error ? err.message : String(err);
+  if (/fetch failed|ECONNREFUSED/i.test(msg)) return "Couldn't reach the AI service. Check your internet connection (or that Ollama is running).";
+  return msg;
+}
+
+function applySpellcheck(lang: string) {
+  try {
+    const available = session.defaultSession.availableSpellCheckerLanguages;
+    const langs = available.includes(lang) ? [lang] : available.includes("en-GB") ? ["en-GB"] : [];
+    if (langs.length) session.defaultSession.setSpellCheckerLanguages(langs);
+  } catch {
+    /* spellcheck languages are only configurable on Windows/Linux */
+  }
+}
+
+// ---------- startup ----------
+
+function fileArg(argv: string[]): string | null {
+  const candidate = argv.slice(app.isPackaged ? 1 : 2).find((a) => !a.startsWith("-") && FORMAT_BY_EXT[path.extname(a).toLowerCase()]);
+  return candidate ? path.resolve(candidate) : null;
+}
+
+if (!app.requestSingleInstanceLock() && !isE2E) {
+  app.quit();
+} else {
+  app.on("second-instance", (_e, argv) => {
+    const f = fileArg(argv);
+    if (win) {
+      if (win.isMinimized()) win.restore();
+      win.focus();
+      if (f) win.webContents.send("open-path", f);
+    }
+  });
+
+  app.whenReady().then(async () => {
+    // Allow the page to list installed fonts (Local Font Access API).
+    session.defaultSession.setPermissionRequestHandler((_wc, permission, cb) => {
+      cb((permission as string) === "local-fonts" || permission === "clipboard-sanitized-write");
+    });
+    session.defaultSession.setPermissionCheckHandler((_wc, permission) => (permission as string) === "local-fonts");
+    applySpellcheck((await getSettings()).spellcheckLanguage);
+    registerIpc();
+    // The ribbon replaces the menu bar; shortcuts are handled in the page.
+    Menu.setApplicationMenu(null);
+    createWindow();
+    const f = fileArg(process.argv);
+    if (f) win!.webContents.once("did-finish-load", () => win?.webContents.send("open-path", f));
+  });
+
+  app.on("window-all-closed", () => {
+    for (const c of aiJobs.values()) c.abort();
+    app.quit();
+  });
+}

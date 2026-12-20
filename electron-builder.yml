@@ -1,0 +1,36 @@
+appId: uk.co.aduncan.asdwordprocessor
+productName: ASD Word Processor
+copyright: Copyright © 2026 Alastair Duncan
+directories:
+  output: release
+  buildResources: build
+files:
+  - dist/**/*
+  - package.json
+  - "!**/*.map"
+asar: true
+win:
+  icon: build/icon.png
+  target:
+    - target: nsis
+      arch: [x64]
+    - target: portable
+      arch: [x64]
+  artifactName: ${productName}-${version}-${arch}.${ext}
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+  createStartMenuShortcut: true
+  shortcutName: ASD Word Processor
+  artifactName: ${productName}-Setup-${version}.${ext}
+portable:
+  artifactName: ${productName}-Portable-${version}.${ext}
+fileAssociations:
+  - ext: docx
+    name: Word Document
+    description: Microsoft Word document
+    role: Editor
+  - ext: md
+    name: Markdown Document
+    role: Editor
