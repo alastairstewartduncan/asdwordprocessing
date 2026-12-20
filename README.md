@@ -41,7 +41,7 @@ A Windows word processor with a familiar ribbon layout, Microsoft Word (.docx) s
 
 ## Install
 
-Download the latest installer (`ASD Word Processor-Setup-x.y.z.exe`) or the portable `.exe` from the **Actions** tab (latest "Build Windows app" run ▸ Artifacts) or from **Releases** once a version is tagged.
+Download the latest installer (`ASD Word Processor-Setup-x.y.z.exe`) or the portable `.exe` from the **Actions** tab (latest "Build Windows app" run ▸ Artifacts) or from **Releases**.
 
 The installer isn't code-signed yet, so Windows SmartScreen may warn you the first time. Choose **More info ▸ Run anyway**.
 
@@ -62,6 +62,8 @@ npm test             # unit tests (docx/odt/rtf export, mail merge, readability)
 npm run test:e2e     # launches the app and exercises the UI (Linux needs xvfb-run)
 npm run dist         # build the Windows installer into release/ (run on Windows)
 ```
+
+To publish a new version, bump `version` in `package.json`, then create a release on GitHub (Releases ▸ Draft a new release, with a new tag such as `v0.2.0`). The workflow builds the installer and portable app and attaches them to the release.
 
 Project layout:
 

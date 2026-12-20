@@ -3,8 +3,9 @@ name: Build Windows app
 on:
   push:
     branches: [main, "claude/**"]
-    tags: ["v*"]
   pull_request:
+  release:
+    types: [published]
   workflow_dispatch:
 
 permissions:
@@ -34,8 +35,10 @@ jobs:
             release/*.exe
           if-no-files-found: error
 
-      - name: Attach to GitHub release (tags only)
-        if: startsWith(github.ref, 'refs/tags/v')
+      # When you publish a release on GitHub, the installer and portable app are attached to it.
+      - name: Attach to GitHub release
+        if: github.event_name == 'release'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ github.event.release.tag_name }}
           files: release/*.exe
