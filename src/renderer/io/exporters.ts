@@ -14,7 +14,7 @@ export function exportHtml(bodyHtml: string, settings: DocSettings): string {
 <html lang="en-GB">
 <head>
 <meta charset="utf-8">
-<meta name="generator" content="ASD Word Processor">
+<meta name="generator" content="A.S.D Wordprocessing">
 <title>${escapeXml(settings.title || "Document")}</title>
 <style>
   @page { size: ${settings.page.size} ${settings.page.orientation}; margin: ${m.top}mm ${m.right}mm ${m.bottom}mm ${m.left}mm; }
@@ -432,7 +432,7 @@ ${[1, 2, 3, 4].map((l) => `<style:style style:name="Contents_${l}" style:family=
 <office:master-styles><style:master-page style:name="Standard" style:page-layout-name="PL">${settings.header ? `<style:header><text:p text:style-name="HF">${hfText(settings.header)}</text:p></style:header>` : ""}${footer ? `<style:footer><text:p text:style-name="HF">${hfText(footer)}</text:p></style:footer>` : ""}</style:master-page></office:master-styles>
 </office:document-styles>`;
 
-  const meta = `<?xml version="1.0" encoding="UTF-8"?><office:document-meta ${NS}><office:meta><meta:generator>ASD Word Processor</meta:generator><dc:title>${escapeXml(settings.title)}</dc:title><dc:creator>${escapeXml(settings.author)}</dc:creator></office:meta></office:document-meta>`;
+  const meta = `<?xml version="1.0" encoding="UTF-8"?><office:document-meta ${NS}><office:meta><meta:generator>A.S.D Wordprocessing</meta:generator><dc:title>${escapeXml(settings.title)}</dc:title><dc:creator>${escapeXml(settings.author)}</dc:creator></office:meta></office:document-meta>`;
 
   zip.file("content.xml", content);
   zip.file("styles.xml", styles);

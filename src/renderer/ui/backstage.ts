@@ -4,6 +4,7 @@ import { h, icon } from "./dom";
 import { run } from "../commands";
 import * as ops from "../docops";
 import { templateGallery } from "../dialogs";
+import logoMark from "../assets/logo-mark.png";
 
 let root: HTMLElement;
 let content: HTMLElement;
@@ -13,6 +14,7 @@ export function buildBackstage(): HTMLElement {
   content = h("div", { class: "bs-content" });
   const nav = h("nav", { class: "bs-nav" },
     h("button", { class: "bs-back", title: "Back to document", onclick: () => closeBackstage() }, icon("ArrowLeft", 20)),
+    h("div", { class: "bs-brand" }, h("img", { src: logoMark, alt: "" }), h("div", {}, h("div", { class: "bs-brand-1" }, "A.S.D"), h("div", { class: "bs-brand-2" }, "Wordprocessing"))),
     ...([
       ["home", "Home", "House"], ["new", "New", "FilePlus"], ["open", "Open", "FolderOpen"],
     ] as const).map(([id, label, ico]) => navBtn(id, label, ico)),

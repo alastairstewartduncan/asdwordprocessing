@@ -32,7 +32,7 @@ function createWindow() {
     height: 900,
     minWidth: 900,
     minHeight: 600,
-    title: "ASD Word Processor",
+    title: "A.S.D Wordprocessing",
     backgroundColor: "#e9eaee",
     show: false,
     webPreferences: {
@@ -285,7 +285,7 @@ function registerIpc() {
 
   ipcMain.on("doc:dirty", (_e, isDirty: boolean, title: string) => {
     dirty = isDirty;
-    win?.setTitle(`${isDirty ? "• " : ""}${title} – ASD Word Processor`);
+    win?.setTitle(`${isDirty ? "• " : ""}${title} – A.S.D Wordprocessing`);
   });
   ipcMain.handle("doc:confirmDiscard", () => askDiscard());
   ipcMain.handle("doc:addRecent", (_e, p: string) => addRecent(p));

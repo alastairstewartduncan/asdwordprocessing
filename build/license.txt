@@ -1,0 +1,16 @@
+A.S.D Wordprocessing
+Copyright (c) 2026 Alastair Duncan. All rights reserved.
+
+By installing or using A.S.D Wordprocessing ("the Software") you agree to these terms.
+
+1. You may install and use the Software on your own computers.
+
+2. The Software is provided "as is", without warranty of any kind, express or implied, including but not limited to the warranties of merchantability, fitness for a particular purpose and non-infringement. In no event shall the author be liable for any claim, damages or other liability arising from the use of the Software.
+
+3. AI features. If you turn on the AI assistant with an Anthropic API key, the text you send to it is processed by Anthropic under their terms and privacy policy. If you use a local Ollama model, your text stays on your computer. The AI features are off until you set them up.
+
+4. Your documents belong to you. The Software does not collect or send your documents anywhere except to the AI service you choose.
+
+5. The Software includes open-source components (including Electron, Chromium, TipTap, ProseMirror, docx, mammoth and Lucide icons), each under its own licence. Their licence texts are included in the installation folder.
+
+Microsoft and Word are trademarks of Microsoft Corporation. This Software is not affiliated with or endorsed by Microsoft.

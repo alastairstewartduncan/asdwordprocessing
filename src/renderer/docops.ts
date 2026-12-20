@@ -271,7 +271,7 @@ export async function checkRecovery() {
   const d = openDialog(
     "Document Recovery",
     [
-      h("p", {}, "ASD Word Processor closed before your work was saved. A recovered copy is available:"),
+      h("p", {}, "A.S.D Wordprocessing closed before your work was saved. A recovered copy is available:"),
       h("p", {}, h("strong", {}, snap.file?.name ?? "Document"), ` — ${snap.savedAt ? new Date(snap.savedAt).toLocaleString("en-GB") : ""}`),
     ],
     [

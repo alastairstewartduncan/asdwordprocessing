@@ -63,7 +63,7 @@ export function buildDocument(doc: JSONContent, settings: DocSettings, sizer: Im
   });
 
   return new Document({
-    creator: settings.author || "ASD Word Processor",
+    creator: settings.author || "A.S.D Wordprocessing",
     title: settings.title || undefined,
     styles: {
       default: {

@@ -286,7 +286,7 @@ const C: Command[] = [
 
   // Help
   { id: "help.shortcuts", label: "Keyboard shortcuts", icon: "Keyboard", group: "Help", run: () => dlg.showShortcuts() },
-  { id: "help.about", label: "About ASD Word Processor", icon: "Info", group: "Help", run: () => dlg.showAbout() },
+  { id: "help.about", label: "About A.S.D Wordprocessing", icon: "Info", group: "Help", run: () => dlg.showAbout() },
 ];
 
 export const COMMANDS = new Map(C.map((c) => [c.id, c]));

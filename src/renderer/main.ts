@@ -12,6 +12,7 @@ import { buildCommentsPane, buildNavPane, refreshComments, refreshNav } from "./
 import { trackKey } from "./editor/extensions";
 import { countWords } from "./features/text-tools";
 import * as ops from "./docops";
+import logoMark from "./assets/logo-mark.png";
 
 const MM = 96 / 25.4;
 
@@ -32,7 +33,7 @@ async function boot() {
   const titleText = h("div", { class: "title-text", id: "title-text" });
   const tellMe = h("button", { class: "tell-me", title: "Search for commands (Ctrl+Shift+P)", onclick: () => run("view.palette") }, icon("Search", 14), h("span", {}, "Search"), h("kbd", {}, "Ctrl+Shift+P"));
   const titlebar = h("header", { class: "titlebar" },
-    h("div", { class: "logo", title: "ASD Word Processor" }, "A"),
+    h("img", { class: "logo", src: logoMark, alt: "", title: "A.S.D Wordprocessing" }),
     qat,
     titleText,
     tellMe,
@@ -140,6 +141,11 @@ async function boot() {
   refreshNow();
   loadSystemFonts();
   updateProviderBadge();
+  const splash = document.getElementById("splash");
+  if (splash) {
+    splash.classList.add("hide");
+    setTimeout(() => splash.remove(), 700);
+  }
   await ops.checkRecovery();
   if (!S.settings.authorName) setTimeout(() => import("./ui/dom").then((m) => m.toast("Tip: set your name in File ▸ Options so comments and changes show who made them.", 5000)), 1500);
   void selectTab;

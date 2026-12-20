@@ -1,4 +1,6 @@
-# ASD Word Processor
+<p align="center"><img src="docs/banner.png" alt="A.S.D Wordprocessing" width="760"></p>
+
+# A.S.D Wordprocessing
 
 A Windows word processor with a familiar ribbon layout, Microsoft Word (.docx) support, letter templates, mail merge, track changes, comments and a built-in AI writing assistant.
 
@@ -41,7 +43,7 @@ A Windows word processor with a familiar ribbon layout, Microsoft Word (.docx) s
 
 ## Install
 
-Download the latest installer (`ASD Word Processor-Setup-x.y.z.exe`) or the portable `.exe` from the **Actions** tab (latest "Build Windows app" run ▸ Artifacts) or from **Releases**.
+Download the latest installer (`A.S.D Wordprocessing-Setup-x.y.z.exe`) or the portable `.exe` from the **Actions** tab (latest "Build Windows app" run ▸ Artifacts) or from **Releases**.
 
 The installer isn't code-signed yet, so Windows SmartScreen may warn you the first time. Choose **More info ▸ Run anyway**.
 

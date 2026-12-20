@@ -1,5 +1,5 @@
-appId: uk.co.aduncan.asdwordprocessor
-productName: ASD Word Processor
+appId: uk.co.aduncan.asdwordprocessing
+productName: A.S.D Wordprocessing
 copyright: Copyright © 2026 Alastair Duncan
 directories:
   output: release
@@ -10,22 +10,35 @@ files:
   - "!**/*.map"
 asar: true
 win:
-  icon: build/icon.png
+  icon: build/icon.ico
   target:
     - target: nsis
       arch: [x64]
     - target: portable
       arch: [x64]
-  artifactName: ${productName}-${version}-${arch}.${ext}
+  artifactName: ASD-Wordprocessing-${version}-${arch}.${ext}
 nsis:
   oneClick: false
+  perMachine: false
+  allowElevation: true
   allowToChangeInstallationDirectory: true
-  createDesktopShortcut: true
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
+  installerSidebar: build/installerSidebar.bmp
+  uninstallerSidebar: build/installerSidebar.bmp
+  installerHeader: build/installerHeader.bmp
+  license: build/license.txt
+  include: build/installer.nsh
+  createDesktopShortcut: always
   createStartMenuShortcut: true
-  shortcutName: ASD Word Processor
-  artifactName: ${productName}-Setup-${version}.${ext}
+  shortcutName: A.S.D Wordprocessing
+  uninstallDisplayName: A.S.D Wordprocessing
+  runAfterFinish: true
+  deleteAppDataOnUninstall: false
+  artifactName: ASD-Wordprocessing-Setup-${version}.${ext}
 portable:
-  artifactName: ${productName}-Portable-${version}.${ext}
+  artifactName: ASD-Wordprocessing-Portable-${version}.${ext}
 fileAssociations:
   - ext: docx
     name: Word Document

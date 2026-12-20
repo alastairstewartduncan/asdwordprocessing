@@ -10,3 +10,8 @@ declare module "mammoth/mammoth.browser.js" {
 
 
 declare module "*.css";
+declare module "*.png" {
+  const src: string;
+  export default src;
+}
+declare const __APP_VERSION__: string;

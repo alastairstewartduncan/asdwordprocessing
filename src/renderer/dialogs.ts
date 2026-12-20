@@ -9,6 +9,7 @@ import { markDirty, serialise } from "./docops";
 import { fillMergeFields, parseCsv, readability, rowsToMergeData } from "./features/text-tools";
 import { updateProviderBadge } from "./panels/ai";
 import { TEMPLATES, type Template } from "./features/templates";
+import logoLockup from "./assets/logo-lockup.png";
 
 const num = (v: number, step = 0.1) => h("input", { class: "input num", type: "number", step: String(step), min: "0", value: String(v) });
 
@@ -360,11 +361,12 @@ export async function finishMerge(format: "docx" | "pdf-docs") {
 // ---------- About & shortcuts ----------
 
 export function showAbout() {
-  openDialog("About ASD Word Processor", [
-    h("div", { class: "about" }, h("div", { class: "logo big" }, "A"), h("div", {}, h("h2", {}, "ASD Word Processor"), h("p", { class: "muted" }, "Version 0.1.0"))),
+  openDialog("About", [
+    h("img", { class: "about-logo", src: logoLockup, alt: "A.S.D Wordprocessing" }),
+    h("p", { class: "muted", style: "text-align:center" }, `Version ${__APP_VERSION__}`),
     h("p", {}, "A word processor for Windows with Word (.docx) support, templates, mail merge, track changes, comments and an AI writing assistant."),
-    h("p", { class: "muted small" }, "Built with Electron and TipTap. Word is a trademark of Microsoft; this app is not affiliated with Microsoft."),
-  ], undefined, { width: 440 });
+    h("p", { class: "muted small" }, "Copyright © 2026 Alastair Duncan. Built with Electron and TipTap. Word is a trademark of Microsoft; this app is not affiliated with Microsoft."),
+  ], undefined, { width: 460 });
 }
 
 export function showShortcuts() {

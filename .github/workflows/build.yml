@@ -30,7 +30,7 @@ jobs:
       - name: Upload installer
         uses: actions/upload-artifact@v4
         with:
-          name: ASD-Word-Processor-Windows
+          name: ASD-Wordprocessing-Windows
           path: |
             release/*.exe
           if-no-files-found: error
