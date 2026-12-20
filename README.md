@@ -47,6 +47,12 @@ Download the latest installer (`ASD-Wordprocessing-Setup-x.y.z.exe`) or the port
 
 The installer isn't code-signed yet, so Windows SmartScreen may warn you the first time. Choose **More info ▸ Run anyway**.
 
+### Android phones and tablets
+
+Each release also has `ASD-Wordprocessing-x.y.z-Android.apk`. Open the release page on the phone, download the `.apk` and open it. Android asks once to allow installs from your browser or Files app; allow it, then tap **Install**.
+
+The phone app is the same editor with a **Mobile view** (text wraps to the screen; tap it in the bottom bar to switch to **Print Layout**). Files open and save through Android's file picker, so Save writes back to the same file in Downloads, Drive or wherever it came from. The share button sends the document by email, WhatsApp, Drive and so on. Print uses Android's print screen, which also has **Save as PDF**. Documents can be opened straight from Files or an email attachment with **Open with ▸ A.S.D Wordprocessing**. The app tells you when a newer version is on GitHub.
+
 ## Set up the AI assistant
 
 Open **AI ▸ AI Settings** (or click the provider name at the top of the AI pane) and pick a provider.
@@ -75,7 +81,10 @@ npm run dev          # build and launch the app
 npm test             # unit tests (docx/odt/rtf export, mail merge, readability)
 npm run test:e2e     # launches the app and exercises the UI (Linux needs xvfb-run)
 npm run dist         # build the Windows installer into release/ (run on Windows)
+npm run build:android  # build the phone version and copy it into android/ (Node.js 24+)
 ```
+
+The Android app (`android/`, Capacitor) is built by `.github/workflows/android.yml`. Release builds are signed with the key in the `ANDROID_KEYSTORE_BASE64` and `ANDROID_KEYSTORE_PASSWORD` repository secrets; without them the workflow makes a test build. Every release must use the same key, or phones won't install the update.
 
 To publish a new version, bump `version` in `package.json`, then create a release on GitHub (Releases ▸ Draft a new release, with a new tag such as `v0.2.0`). The workflow builds the installer and portable app and attaches them to the release.
 
@@ -88,6 +97,8 @@ Project layout:
 | `src/renderer` | The app UI: ribbon, editor, panes, dialogs |
 | `src/renderer/editor` | TipTap editor setup, page breaks, TOC, comments, track changes, search |
 | `src/renderer/io` | Importers and the .docx/.odt/.rtf/.html/.md exporters |
+| `src/mobile` | The Android version of the bridge (files, print, share, AI over Android networking) and phone layout |
+| `android` | The Android project, including the app's native plugin (`AsdNativePlugin.java`) |
 | `test` | Unit tests and the end-to-end smoke test |
 
 ## Known limitations
