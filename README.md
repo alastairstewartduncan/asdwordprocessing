@@ -16,8 +16,8 @@ A Windows word processor with a familiar ribbon layout, Microsoft Word (.docx) s
 - Headers and footers with page numbers (`{PAGE}` and `{PAGES}`), and a table of contents built from your headings.
 
 **Files**
-- Open: Word (.docx), HTML, Markdown and plain text. Drag a file onto the window to open it.
-- Save and export: Word (.docx), PDF, OpenDocument (.odt), Rich Text (.rtf), HTML, Markdown and plain text.
+- Open: Word (.docx, plus .dotx templates and .docm, which open as a new document), OpenDocument (.odt), Rich Text (.rtf), HTML, Markdown, plain text and CSV (as a table). Drag a file onto the window to open it.
+- Save and export: Word (.docx, the default), Word template (.dotx), PDF, OpenDocument (.odt), Rich Text (.rtf), HTML, Markdown, plain text and EPUB e-book.
 - Print with your page size, orientation and margins.
 - Word exports keep headings, lists, tables, images, links, fonts, colours, page setup, headers/footers, **comments and tracked changes**.
 
@@ -78,7 +78,7 @@ Requires Node.js 22+.
 ```bash
 npm install
 npm run dev          # build and launch the app
-npm test             # unit tests (docx/odt/rtf export, mail merge, readability)
+npm test             # unit tests (exports, RTF/CSV import, mail merge, readability)
 npm run test:e2e     # launches the app and exercises the UI (Linux needs xvfb-run)
 npm run dist         # build the Windows installer into release/ (run on Windows)
 npm run build:android  # build the phone version and copy it into android/ (Node.js 24+)
@@ -96,7 +96,7 @@ Project layout:
 | `src/preload` | The safe bridge between the page and the main process |
 | `src/renderer` | The app UI: ribbon, editor, panes, dialogs |
 | `src/renderer/editor` | TipTap editor setup, page breaks, TOC, comments, track changes, search |
-| `src/renderer/io` | Importers and the .docx/.odt/.rtf/.html/.md exporters |
+| `src/renderer/io` | Importers (.docx, .odt, .rtf, .csv…) and exporters (.docx, .dotx, .odt, .rtf, .html, .md, .epub) |
 | `src/mobile` | The Android version of the bridge (files, print, share, AI over Android networking) and phone layout |
 | `android` | The Android project, including the app's native plugin (`AsdNativePlugin.java`) |
 | `test` | Unit tests and the end-to-end smoke test |

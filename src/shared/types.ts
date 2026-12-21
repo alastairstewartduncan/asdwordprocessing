@@ -1,8 +1,10 @@
 // Types shared by the main process, the preload bridge and the renderer.
 import type { ModelInfo } from "./providers";
 
-export type DocFormat = "docx" | "html" | "md" | "txt";
-export type SaveFormat = DocFormat | "odt" | "rtf";
+/** Formats the app can open. Word templates and macro documents open as "docx". */
+export type DocFormat = "docx" | "odt" | "rtf" | "html" | "md" | "txt" | "csv";
+/** Formats the app can write. Word (.docx) is the default. */
+export type SaveFormat = "docx" | "dotx" | "odt" | "rtf" | "html" | "md" | "txt" | "epub";
 export type ExportFormat = SaveFormat | "pdf";
 
 export interface OpenedFile {

@@ -54,3 +54,9 @@ fileAssociations:
   - ext: md
     name: Markdown Document
     role: Editor
+  - ext: odt
+    name: OpenDocument Text
+    role: Editor
+  - ext: rtf
+    name: Rich Text Document
+    role: Editor

@@ -1,4 +1,5 @@
 // The File tab ("backstage") view: Home/New, Open, Save, Export, Print, History, Options.
+import { OPEN_DESCRIPTION } from "../../shared/formats";
 import { S } from "../state";
 import { h, icon } from "./dom";
 import { run } from "../commands";
@@ -65,7 +66,7 @@ async function show(id: string) {
     case "open":
       content.append(
         h("h1", {}, "Open"),
-        h("button", { class: "bs-tile", onclick: () => { closeBackstage(); run("file.open"); } }, icon("FolderOpen", 28), h("div", {}, h("strong", {}, "Browse"), h("div", { class: "muted small" }, "Word (.docx), web page, Markdown or text files"))),
+        h("button", { class: "bs-tile", onclick: () => { closeBackstage(); run("file.open"); } }, icon("FolderOpen", 28), h("div", {}, h("strong", {}, "Browse"), h("div", { class: "muted small" }, OPEN_DESCRIPTION))),
         h("h2", {}, "Recent"),
         await recentList(),
       );
@@ -76,11 +77,13 @@ async function show(id: string) {
         ...([
           ["file.pdf", "PDF", "Fixed layout for sharing and printing. Page numbers included when switched on.", "FileDown"],
           ["file.export.docx", "Word document (.docx)", "Opens in Microsoft Word, keeping comments and tracked changes.", "FileText"],
+          ["file.export.dotx", "Word template (.dotx)", "A starting point for new Word documents, like letterheads.", "FileText"],
           ["file.export.odt", "OpenDocument (.odt)", "For LibreOffice and other open-standard word processors.", "FileText"],
           ["file.export.rtf", "Rich Text Format (.rtf)", "Simple formatted text that almost any app can open.", "FileText"],
           ["file.export.html", "Web page (.html)", "For publishing online or emailing.", "Globe"],
           ["file.export.md", "Markdown (.md)", "Plain text with simple formatting marks.", "Hash"],
           ["file.export.txt", "Plain text (.txt)", "Text only, no formatting.", "Type"],
+          ["file.export.epub", "E-book (.epub)", "For e-readers and book apps. Each Heading 1 starts a chapter.", "BookOpen"],
         ] as const).map(([cmd, title, desc, ico]) =>
           h("button", { class: "bs-tile", onclick: () => { closeBackstage(); run(cmd); } }, icon(ico, 28), h("div", {}, h("strong", {}, title), h("div", { class: "muted small" }, desc)))),
       );

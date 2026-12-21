@@ -3,32 +3,30 @@
 import type { AiEvent, Api, AppSettings, DocFormat, MenuCommand, OpenedFile, SaveFormat, UpdateStatus, OllamaPullProgress } from "../shared/types";
 import { listModels, pullOllamaModel, streamAi } from "../main/ai";
 import { Native, type NativeFile } from "./native";
+import { BINARY_FORMATS, SAVE_FORMATS, formatForName } from "../shared/formats";
 import * as settings from "./settings";
 import { kvDelete, kvGet, kvKeys, kvSet } from "./store";
 import { h, openDialog, toast } from "../renderer/ui/dom";
 
 const REPO = "alastairstewartduncan/asdwordprocessing";
 
-const FORMAT_BY_EXT: Record<string, DocFormat> = {
-  docx: "docx", html: "html", htm: "html", md: "md", markdown: "md", txt: "txt", text: "txt",
-};
 const FORMAT_BY_MIME: Record<string, DocFormat> = {
   "application/vnd.openxmlformats-officedocument.wordprocessingml.document": "docx",
+  "application/vnd.openxmlformats-officedocument.wordprocessingml.template": "docx",
+  "application/vnd.ms-word.document.macroEnabled.12": "docx",
+  "application/vnd.oasis.opendocument.text": "odt",
+  "application/rtf": "rtf",
+  "text/rtf": "rtf",
   "text/html": "html",
   "text/markdown": "md",
   "text/x-markdown": "md",
   "text/plain": "txt",
+  "text/csv": "csv",
+  "text/comma-separated-values": "csv",
+  "text/tab-separated-values": "csv",
 };
-export const MIME: Record<SaveFormat | "pdf", string> = {
-  docx: "application/vnd.openxmlformats-officedocument.wordprocessingml.document",
-  odt: "application/vnd.oasis.opendocument.text",
-  rtf: "application/rtf",
-  html: "text/html",
-  md: "text/markdown",
-  txt: "text/plain",
-  pdf: "application/pdf",
-};
-const OPEN_TYPES = [MIME.docx, "application/msword", "text/plain", "text/html", "text/markdown", "text/x-markdown", "application/octet-stream"];
+export const MIME = Object.fromEntries(Object.entries(SAVE_FORMATS).map(([k, f]) => [k, f.mime])) as Record<SaveFormat | "pdf", string>;
+const OPEN_TYPES = [...Object.keys(FORMAT_BY_MIME), "application/msword", "application/octet-stream"];
 
 // ---------- helpers ----------
 
@@ -62,15 +60,17 @@ function toOpened(f: NativeFile): OpenedFile {
   if (ext === "doc" || f.mimeType === "application/msword") {
     throw new Error("Old .doc files (Word 97–2003) can't be opened. Open the file in Word and save it as .docx first.");
   }
-  const format = FORMAT_BY_EXT[ext] ?? FORMAT_BY_MIME[f.mimeType ?? ""];
-  if (!format) throw new Error(`This app opens Word (.docx), web page, Markdown and text files. "${name}" isn't one of those.`);
+  const byName = formatForName(name);
+  const format = byName ?? FORMAT_BY_MIME[f.mimeType ?? ""];
+  if (!format) throw new Error(`This app opens Word, OpenDocument, Rich Text, web page, Markdown, text and CSV files. "${name}" isn't one of those.`);
   const data = f.data ?? "";
+  const binary = BINARY_FORMATS.includes(format);
   return {
     path: recentEntry(f.uri!, name),
-    name: FORMAT_BY_EXT[ext] ? name : withExt(name, format),
+    name: byName ? name : withExt(name, format),
     format,
-    data: format === "docx" ? data : base64ToUtf8(data),
-    encoding: format === "docx" ? "base64" : "utf8",
+    data: binary ? data : base64ToUtf8(data),
+    encoding: binary ? "base64" : "utf8",
   };
 }
 

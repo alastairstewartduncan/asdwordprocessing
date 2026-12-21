@@ -3,6 +3,9 @@ import mammoth from "mammoth/mammoth.browser.js";
 import JSZip from "jszip";
 import { marked } from "marked";
 import type { OpenedFile, PageSetup } from "../../shared/types";
+import { importOdt } from "./import-odt";
+import { importRtf } from "./import-rtf";
+import { parseCsv } from "../features/text-tools";
 
 export interface ImportResult {
   html: string;
@@ -28,6 +31,12 @@ export async function importFile(file: OpenedFile): Promise<ImportResult> {
       doc.querySelectorAll("script,style,link,meta,iframe,object,embed").forEach((e) => e.remove());
       return { html: doc.body.innerHTML, warnings: [] };
     }
+    case "odt":
+      return importOdt(base64ToArrayBuffer(file.data));
+    case "rtf":
+      return importRtf(file.data);
+    case "csv":
+      return { html: csvToTable(file.data, /\.tsv$/i.test(file.name) ? "\t" : undefined), warnings: [] };
     case "md":
       return { html: await marked.parse(file.data, { gfm: true }), warnings: [] };
     case "txt":
@@ -39,6 +48,17 @@ export async function importFile(file: OpenedFile): Promise<ImportResult> {
         warnings: [],
       };
   }
+}
+
+/** A CSV file becomes a table, with the first row as the header. */
+export function csvToTable(text: string, delimiter?: string): string {
+  const rows = parseCsv(text.replace(/^\uFEFF/, ""), delimiter);
+  if (!rows.length) return "<p></p>";
+  const cols = Math.max(...rows.map((r) => r.length));
+  const cell = (tag: string, v: string) => `<${tag}><p>${escapeHtml(v)}</p></${tag}>`;
+  const pad = (r: string[]) => [...r, ...Array(cols - r.length).fill("")];
+  const [head, ...body] = rows;
+  return `<table><tbody><tr>${pad(head).map((v) => cell("th", v)).join("")}</tr>${body.map((r) => `<tr>${pad(r).map((v) => cell("td", v)).join("")}</tr>`).join("")}</tbody></table><p></p>`;
 }
 
 export function escapeHtml(s: string) {

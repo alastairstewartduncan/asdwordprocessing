@@ -132,6 +132,8 @@ const C: Command[] = [
   { id: "file.print", label: "Print…", icon: "Printer", group: "File", shortcut: "Ctrl+P", run: () => import("./ui/backstage").then((m) => m.openBackstage("print")) },
   { id: "file.pdf", label: "Export as PDF…", icon: "FileDown", group: "File", run: () => ops.exportPdf() },
   { id: "file.export.docx", label: "Export as Word (.docx)…", icon: "FileOutput", group: "File", run: () => ops.exportDocument("docx") },
+  { id: "file.export.dotx", label: "Export as Word template (.dotx)…", icon: "FileOutput", group: "File", run: () => ops.exportDocument("dotx") },
+  { id: "file.export.epub", label: "Export as e-book (.epub)…", icon: "BookOpen", group: "File", run: () => ops.exportDocument("epub") },
   { id: "file.export.odt", label: "Export as OpenDocument (.odt)…", icon: "FileOutput", group: "File", run: () => ops.exportDocument("odt") },
   { id: "file.export.rtf", label: "Export as Rich Text (.rtf)…", icon: "FileOutput", group: "File", run: () => ops.exportDocument("rtf") },
   { id: "file.export.html", label: "Export as Web Page (.html)…", icon: "FileOutput", group: "File", run: () => ops.exportDocument("html") },

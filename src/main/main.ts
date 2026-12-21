@@ -2,7 +2,8 @@ import { app, BrowserWindow, dialog, ipcMain, Menu, shell, session, type MenuIte
 import { createHash } from "node:crypto";
 import { promises as fs } from "node:fs";
 import path from "node:path";
-import type { AiRequest, DocFormat, OpenedFile, PdfRequest, PrintRequest, PrintResult, SaveRequest, MenuCommand, SaveFormat } from "../shared/types";
+import type { AiRequest, OpenedFile, PdfRequest, PrintRequest, PrintResult, SaveRequest, MenuCommand, SaveFormat } from "../shared/types";
+import { BINARY_FORMATS, OPEN_EXTENSIONS, SAVE_FORMATS, formatForName } from "../shared/formats";
 import { addRecent, getRecent, getSettings, setApiKey, updateSettings } from "./settings";
 import { listModels, pullOllamaModel, streamAi } from "./ai";
 import { initUpdater, checkForUpdates, installUpdate } from "./updater";
@@ -13,9 +14,6 @@ let dirty = false;
 let forceClose = false;
 const aiJobs = new Map<string, AbortController>();
 
-const FORMAT_BY_EXT: Record<string, DocFormat> = {
-  ".docx": "docx", ".html": "html", ".htm": "html", ".md": "md", ".markdown": "md", ".txt": "txt",
-};
 
 
 function send(cmd: MenuCommand) {
@@ -122,27 +120,22 @@ async function readDoc(filePath: string): Promise<OpenedFile> {
   if (ext === ".doc") {
     throw new Error("Old .doc files (Word 97–2003) can't be opened. Open the file in Word and save it as .docx first.");
   }
-  const format = FORMAT_BY_EXT[ext];
+  const format = formatForName(filePath);
   if (!format) throw new Error(`Unsupported file type: ${ext || "(none)"}`);
   const buf = await fs.readFile(filePath);
+  const binary = BINARY_FORMATS.includes(format);
   return {
     path: filePath,
     name: path.basename(filePath),
     format,
-    data: format === "docx" ? buf.toString("base64") : buf.toString("utf8"),
-    encoding: format === "docx" ? "base64" : "utf8",
+    data: binary ? buf.toString("base64") : buf.toString("utf8"),
+    encoding: binary ? "base64" : "utf8",
   };
 }
 
-const FILTERS: Record<SaveFormat | "pdf", Electron.FileFilter> = {
-  odt: { name: "OpenDocument Text", extensions: ["odt"] },
-  rtf: { name: "Rich Text Format", extensions: ["rtf"] },
-  docx: { name: "Word Document", extensions: ["docx"] },
-  pdf: { name: "PDF", extensions: ["pdf"] },
-  html: { name: "Web Page", extensions: ["html", "htm"] },
-  md: { name: "Markdown", extensions: ["md"] },
-  txt: { name: "Plain Text", extensions: ["txt"] },
-};
+const FILTERS = Object.fromEntries(
+  Object.entries(SAVE_FORMATS).map(([k, f]) => [k, { name: f.name, extensions: k === "html" ? ["html", "htm"] : [f.ext] }]),
+) as Record<SaveFormat | "pdf", Electron.FileFilter>;
 
 function withExt(name: string, ext: string) {
   return name.replace(/\.[^.\\/]+$/, "") + "." + ext;
@@ -162,8 +155,11 @@ function registerIpc() {
         title: "Open",
         properties: ["openFile"],
         filters: [
-          { name: "All Documents", extensions: ["docx", "html", "htm", "md", "markdown", "txt"] },
-          FILTERS.docx, FILTERS.html, FILTERS.md, FILTERS.txt,
+          { name: "All Documents", extensions: Object.keys(OPEN_EXTENSIONS) },
+          { name: "Word Documents", extensions: ["docx", "docm", "dotx", "dotm"] },
+          { name: "OpenDocument Text", extensions: ["odt", "ott"] },
+          FILTERS.rtf, FILTERS.html, FILTERS.md, FILTERS.txt,
+          { name: "CSV (table)", extensions: ["csv", "tsv"] },
         ],
       });
       if (res.canceled || !res.filePaths[0]) return null;
@@ -422,7 +418,7 @@ function applySpellcheck(lang: string) {
 // ---------- startup ----------
 
 function fileArg(argv: string[]): string | null {
-  const candidate = argv.slice(app.isPackaged ? 1 : 2).find((a) => !a.startsWith("-") && FORMAT_BY_EXT[path.extname(a).toLowerCase()]);
+  const candidate = argv.slice(app.isPackaged ? 1 : 2).find((a) => !a.startsWith("-") && formatForName(a));
   return candidate ? path.resolve(candidate) : null;
 }
 

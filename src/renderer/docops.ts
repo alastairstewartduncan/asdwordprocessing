@@ -3,10 +3,12 @@ import type { JSONContent } from "@tiptap/core";
 import { DOMSerializer } from "@tiptap/pm/model";
 import { EditorState } from "@tiptap/pm/state";
 import type { SaveFormat } from "../shared/types";
+import { SAVE_IN_PLACE } from "../shared/formats";
 import { S, docKey } from "./state";
 import { defaultDocSettings, type DocSettings, type ImageInfo } from "./doc/model";
 import { exportDocx } from "./io/docx-export";
 import { exportHtml, exportMarkdown, exportOdt, exportRtf } from "./io/exporters";
+import { docxToDotx, exportEpub } from "./io/export-extra";
 import { importFile } from "./io/importers";
 import { TEMPLATES, type Template } from "./features/templates";
 import { alertBox, h, openDialog, toast } from "./ui/dom";
@@ -103,7 +105,14 @@ export async function openDocument(path?: string) {
       doc.pageNumbers = /\{PAGE\}/.test(result.footer);
     }
     doc.title = file.name.replace(/\.[^.]+$/, "");
-    loadContent(result.html || "<p></p>", doc, { path: file.path, name: file.name, format: file.format });
+    // Templates, macro documents and CSV files open as a new Word document, so Save
+    // makes a .docx rather than changing the original.
+    const inPlace = file.format !== "csv" && SAVE_IN_PLACE.test(file.name);
+    const fileInfo = inPlace
+      ? { path: file.path, name: file.name, format: file.format as SaveFormat }
+      : { path: null, name: `${doc.title}.docx`, format: "docx" as SaveFormat };
+    loadContent(result.html || "<p></p>", doc, fileInfo);
+    if (!inPlace) markDirty(true);
     S.refresh();
     window.api.addRecent(file.path);
     if (result.warnings.length) toast(`Opened with ${result.warnings.length} formatting note(s); some Word features may look different.`, 4000);
@@ -119,6 +128,10 @@ export async function serialise(format: SaveFormat, json: JSONContent = S.editor
   switch (format) {
     case "docx":
       return { data: await exportDocx(json, doc, sizer), encoding: "base64" };
+    case "dotx":
+      return { data: await docxToDotx(await exportDocx(json, doc, sizer)), encoding: "base64" };
+    case "epub":
+      return { data: await exportEpub(htmlFor(json), doc), encoding: "base64" };
     case "odt":
       return { data: await exportOdt(json, doc, sizer), encoding: "base64" };
     case "rtf":

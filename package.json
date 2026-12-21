@@ -1,7 +1,7 @@
 {
   "name": "asd-word-processor",
   "productName": "A.S.D Wordprocessing",
-  "version": "0.2.1",
+  "version": "0.2.2",
   "description": "A Windows word processor with Word (.docx) support, letter templates, printing, exports and an AI writing assistant.",
   "author": "Alastair Duncan",
   "license": "UNLICENSED",

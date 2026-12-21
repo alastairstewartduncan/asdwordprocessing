@@ -13,6 +13,7 @@ import { trackKey } from "./editor/extensions";
 import { countWords } from "./features/text-tools";
 import * as ops from "./docops";
 import logoMark from "./assets/logo-mark.png";
+import { formatForName } from "../shared/formats";
 
 const MM = 96 / 25.4;
 
@@ -130,7 +131,7 @@ async function boot() {
   document.addEventListener("dragover", (e) => e.preventDefault());
   document.addEventListener("drop", (e) => {
     const f = e.dataTransfer?.files?.[0];
-    if (f && /\.(docx|html?|md|markdown|txt)$/i.test(f.name) && !(e.target as HTMLElement).closest(".ProseMirror")) {
+    if (f && formatForName(f.name) && !(e.target as HTMLElement).closest(".ProseMirror")) {
       e.preventDefault();
       const path = window.api.pathForFile(f);
       if (path) ops.openDocument(path);
