@@ -5,7 +5,7 @@
 // between sheets. Printing uses the browser's own page breaking, which follows the same
 // rules, so pages come out as shown.
 import { S } from "./state";
-import { fillTokens, footerText, headerText, PAGE_SIZES_MM, type TocItem } from "./doc/model";
+import { fillTokens, hfLayout, hfPictures, PAGE_SIZES_MM, type TocItem } from "./doc/model";
 import { h } from "./ui/dom";
 
 const MM = 96 / 25.4;
@@ -68,18 +68,24 @@ export function layoutPages(): number {
   }
 
   // Redraw the sheets only when something about them changed.
-  const key = JSON.stringify([total, p, canPage, d.header, d.footer, d.pageNumbers, d.differentFirst, d.firstHeader, d.firstFooter]);
+  const key = JSON.stringify([total, p, canPage, d.header, d.footer, d.pageNumbers, d.differentFirst, d.firstHeader, d.firstFooter, d.headerAlign, d.footerAlign, hfPictures(d).map((x) => [x.src.length, x.src.slice(-40), x.width, x.height, x.align]), !!d.firstHeaderPicture, !!d.footerPicture]);
   if (key !== drawn) {
     drawn = key;
     const box = document.getElementById("page-lines")!;
     box.replaceChildren();
-    const area = (kind: "header" | "footer", text: string, height: number) =>
-      h("div", { class: `hf-area ${kind}-area${text ? "" : " empty"}`, title: `Double-click to edit the ${kind}`, style: `height:${height}mm` }, text);
+    const flex = { left: "flex-start", center: "center", right: "flex-end" };
+    const area = (kind: "header" | "footer", n: number, height: number) => {
+      const l = hfLayout(d, kind, n === 1);
+      const x = l.picture;
+      return h("div", { class: `hf-area ${kind}-area${l.text || x ? "" : " empty"}`, title: `Double-click to edit the ${kind}`, style: `height:${height}mm;padding:0 ${m.right}mm 0 ${m.left}mm;justify-content:${flex[l.align]}${l.textTop !== undefined ? `;align-items:flex-start;padding-top:${l.textTop}mm` : ""}` },
+        x ? h("img", { src: x.src, alt: "", style: `position:absolute;top:${x.top}mm;width:${x.width}mm;height:${x.height}mm;${x.align === "left" ? `left:${m.left}mm` : x.align === "right" ? `right:${m.right}mm` : "left:50%;transform:translateX(-50%)"}` }) : null,
+        fillTokens(l.text, canPage || kind === "header" ? n : total, total));
+    };
     for (let i = 0; i < (canPage ? total : 1); i++) {
       const n = i + 1;
       box.append(h("div", { class: "sheet", style: `top:${i * g.step}px;height:${g.sheetH}px` },
-        area("header", fillTokens(headerText(d, !i), n, total), m.top),
-        area("footer", fillTokens(footerText(d, !i), canPage ? n : total, total), m.bottom)));
+        area("header", n, m.top),
+        area("footer", n, m.bottom)));
     }
     if (!canPage) for (let i = 1; i < total; i++) box.append(h("div", { class: "page-line", style: `top:${m.top * MM + i * g.contentH}px` }, h("span", {}, `Page ${i + 1}`)));
   }

@@ -13,11 +13,28 @@ export interface DocSettings {
   differentFirst?: boolean;
   firstHeader?: string;
   firstFooter?: string;
+  /** Which side the header and footer text sits on. Centred unless set. */
+  headerAlign?: Side;
+  footerAlign?: Side;
+  /** A picture in the header or footer, such as a logo. */
+  headerPicture?: HfPicture;
+  footerPicture?: HfPicture;
+  firstHeaderPicture?: HfPicture;
+  firstFooterPicture?: HfPicture;
   theme: string;
   /** Fonts and styles read from an opened Word document. Used instead of `theme` until another is picked. */
   custom?: DocTheme;
   title: string;
   author: string;
+}
+
+export type Side = "left" | "center" | "right";
+export interface HfPicture {
+  src: string;
+  /** Pixels, at 96 to the inch. */
+  width: number;
+  height: number;
+  align: Side;
 }
 
 export interface DocTheme {
@@ -114,6 +131,39 @@ export function headerText(d: DocSettings, first = false): string {
 export function footerText(d: DocSettings, first = false): string {
   if (first && d.differentFirst) return d.firstFooter ?? "";
   return d.footer || (d.pageNumbers ? "Page {PAGE} of {PAGES}" : "");
+}
+
+/** Everything about one page's header or footer. Measurements are in millimetres from the top of the margin area. */
+export interface HfLayout {
+  text: string;
+  align: Side;
+  picture?: { src: string; width: number; height: number; align: Side; top: number };
+  /** Where the text starts, when it sits under the picture. Otherwise it's centred in the margin. */
+  textTop?: number;
+  /** Everything's lowest point, when there's a picture. */
+  bottom?: number;
+}
+
+export function hfLayout(d: DocSettings, kind: "header" | "footer", first = false): HfLayout {
+  const own = first && d.differentFirst;
+  const text = kind === "header" ? headerText(d, first) : footerText(d, first);
+  const align = (kind === "header" ? d.headerAlign : d.footerAlign) ?? "center";
+  const pic = kind === "header" ? (own ? d.firstHeaderPicture : d.headerPicture) : own ? d.firstFooterPicture : d.footerPicture;
+  if (!pic?.src) return { text, align };
+  const area = kind === "header" ? d.page.margins.top : d.page.margins.bottom;
+  const under = !!text && pic.align === align;
+  const line = under ? 6 : 0;
+  // It has to fit in the margin.
+  const mm = 25.4 / 96;
+  const scale = Math.min(1, Math.max(3, area - 4 - line) / (pic.height * mm));
+  const width = pic.width * mm * scale, height = pic.height * mm * scale;
+  const top = Math.max(2, (area - height - line) / 2);
+  return { text, align, picture: { src: pic.src, width, height, align: pic.align, top }, ...(under ? { textTop: top + height + 1 } : {}), bottom: top + height + line };
+}
+
+/** Every header and footer picture in use. */
+export function hfPictures(d: DocSettings): HfPicture[] {
+  return [d.headerPicture, d.footerPicture, d.firstHeaderPicture, d.firstFooterPicture].filter((p): p is HfPicture => !!p?.src);
 }
 
 export function defaultDocSettings(page: PageSetup, theme = "classic"): DocSettings {

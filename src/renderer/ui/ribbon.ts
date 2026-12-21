@@ -326,10 +326,12 @@ export const TABS: Tab[] = [
     build: () => [
       group("Pages", cmdButton("ins.pageBreak", "big", "Page Break")),
       group("Tables", dropButton("Table", "Table", (a) => run("ins.table", a))),
-      group("Illustrations", cmdButton("ins.image", "big", "Pictures"), cmdButton("ins.altText", "big", "Alt Text")),
+      group("Illustrations", cmdButton("ins.image", "big", "Pictures"), dropButton("Shapes", "Shapes", (a) => run("ins.shapes", a)), cmdButton("ins.chart", "big", "Chart"),
+        dropButton("Wrap Text", "WrapText", (a) => import("../panels/objects").then((m) => m.wrapMenu(a))), stack(cmdButton("ins.altText"), cmdButton("ins.editObject"))),
       group("Links", cmdButton("ins.link", "big", "Link")),
       group("Comments", cmdButton("rev.comment", "big", "Comment")),
       group("Header & Footer", cmdButton("ins.headerFooter", "big", "Header & Footer"), cmdButton("ins.pageNumbers", "big", "Page Number")),
+      group("Symbols", cmdButton("ins.equation", "big", "Equation")),
       group("Text", stack(cmdButton("ins.date"), cmdButton("ins.hr"), dropButton("Symbol", "Omega", (a) => run("ins.symbol", a), "small"))),
     ],
   },

@@ -7,12 +7,15 @@ import {
   InsertedTextRun, LevelFormat, LineRuleType, Packer, PageBreak, PageNumber, PageOrientation, Paragraph,
   ShadingType, Tab, Table, TableCell, TableLayoutType, TableOfContents, TableRow, TextRun, WidthType,
   type IParagraphOptions, type IPropertiesOptions,
-  type IRunOptions, type ParagraphChild, type FileChild,
+  type IRunOptions, type ParagraphChild, type FileChild, HorizontalPositionAlign, HorizontalPositionRelativeFrom, TextWrappingSide, TextWrappingType, VerticalPositionRelativeFrom,
 } from "docx";
 import {
-  blockStyle, collectComments, collectFootnotes, footerText, headerText, themeOf, DEFAULT_SPACE_AFTER, LIST_SPACE_AFTER, PAGE_SIZES_MM,
-  STYLE_KEYS, type DocSettings, type ImageInfo, type TocItem,
+  blockStyle, collectComments, collectFootnotes, footerText, hfLayout, themeOf, DEFAULT_SPACE_AFTER, LIST_SPACE_AFTER, PAGE_SIZES_MM,
+  STYLE_KEYS, type DocSettings, type HfLayout, type ImageInfo, type TocItem,
 } from "../doc/model";
+import { parseChart, parseShape } from "../doc/graphics";
+import { latexToOmml } from "../doc/math";
+import { WordParts } from "./docx-parts";
 import { dataUrlToBytes, firstFont, mmToTwip, toHex, toPoints } from "./style-utils";
 
 export type ImageSizer = (src: string) => ImageInfo | undefined;
@@ -40,14 +43,18 @@ interface Ctx {
   listInstance: number;
   contentWidthPx: number;
   bold: boolean;
+  parts: WordParts;
+  /** Pictures with text round them, waiting for the paragraph they belong to. */
+  floating: ParagraphChild[];
 }
 
 export async function exportDocx(doc: JSONContent, settings: DocSettings, sizer: ImageSizer): Promise<string> {
-  const file = buildDocument(doc, settings, sizer);
-  return Packer.toBase64String(file);
+  const parts = new WordParts();
+  const file = buildDocument(doc, settings, sizer, parts);
+  return parts.finish(await Packer.toBase64String(file));
 }
 
-export function buildDocument(doc: JSONContent, settings: DocSettings, sizer: ImageSizer): Document {
+function buildDocument(doc: JSONContent, settings: DocSettings, sizer: ImageSizer, parts: WordParts): Document {
   const theme = themeOf(settings);
   const [wMm, hMm] = PAGE_SIZES_MM[settings.page.size];
   const landscape = settings.page.orientation === "landscape";
@@ -66,6 +73,8 @@ export function buildDocument(doc: JSONContent, settings: DocSettings, sizer: Im
     listInstance: 0,
     contentWidthPx: (contentWidthMm / 25.4) * 96 / Math.max(1, settings.columns),
     bold: false,
+    parts,
+    floating: [],
   };
 
   const children = blocks(doc.content ?? [], ctx, { listLevel: -1 });
@@ -86,8 +95,16 @@ export function buildDocument(doc: JSONContent, settings: DocSettings, sizer: Im
     };
   };
   const footnotes = collectFootnotes(doc);
-  const pageHeader = (first: boolean) => new Header({ children: [hfParagraph(headerText(settings, first), AlignmentType.CENTER)] });
-  const pageFooter = (first: boolean) => new Footer({ children: [hfParagraph(footerText(settings, first), AlignmentType.CENTER)] });
+  const hf = (kind: "header" | "footer", first: boolean) => hfParagraphs(hfLayout(settings, kind, first), kind === "header" ? 0 : (landscape ? wMm : hMm) - m.bottom);
+  const pageHeader = (first: boolean) => new Header({ children: hf("header", first) });
+  const pageFooter = (first: boolean) => new Footer({ children: hf("footer", first) });
+  const uses = (kind: "header" | "footer") => { const l = hfLayout(settings, kind); return !!(l.text || l.picture); };
+  // With a picture, the header starts (and the footer ends) where it's drawn on screen.
+  const lay = { header: hfLayout(settings, "header"), footer: hfLayout(settings, "footer") };
+  const hfMargins = {
+    ...(lay.header.picture ? { header: mmToTwip(lay.header.picture.top) } : {}),
+    ...(lay.footer.picture ? { footer: mmToTwip(Math.max(2, m.bottom - lay.footer.bottom!)) } : {}),
+  };
 
   return new Document({
     creator: settings.author || "A.S.D Wordprocessing",
@@ -139,13 +156,13 @@ export function buildDocument(doc: JSONContent, settings: DocSettings, sizer: Im
               height: mmToTwip(hMm),
               orientation: landscape ? PageOrientation.LANDSCAPE : PageOrientation.PORTRAIT,
             },
-            margin: { top: mmToTwip(m.top), right: mmToTwip(m.right), bottom: mmToTwip(m.bottom), left: mmToTwip(m.left) },
+            margin: { top: mmToTwip(m.top), right: mmToTwip(m.right), bottom: mmToTwip(m.bottom), left: mmToTwip(m.left), ...hfMargins },
           },
           column: settings.columns > 1 ? { count: settings.columns, space: 708, equalWidth: true } : undefined,
           titlePage: settings.differentFirst || undefined,
         },
-        headers: settings.header || settings.differentFirst ? { default: pageHeader(false), first: settings.differentFirst ? pageHeader(true) : undefined } : undefined,
-        footers: footerText(settings) || settings.differentFirst ? { default: pageFooter(false), first: settings.differentFirst ? pageFooter(true) : undefined } : undefined,
+        headers: uses("header") || settings.differentFirst ? { default: pageHeader(false), first: settings.differentFirst ? pageHeader(true) : undefined } : undefined,
+        footers: uses("footer") || settings.differentFirst ? { default: pageFooter(false), first: settings.differentFirst ? pageFooter(true) : undefined } : undefined,
         children: children.length ? children : [new Paragraph({})],
       },
     ],
@@ -199,14 +216,41 @@ function initials(name: string) {
   return (name || "A").split(/\s+/).map((p) => p[0]).join("").slice(0, 3).toUpperCase();
 }
 
-function hfParagraph(text: string, alignment: (typeof AlignmentType)[keyof typeof AlignmentType]) {
+/** The paragraphs of a header or footer. `offset` is how far down the page its margin starts, in millimetres. */
+function hfParagraphs(l: HfLayout, offset: number): Paragraph[] {
+  const align = ALIGN[l.align];
+  if (!l.picture) return [hfParagraph(l.text, align)];
+  const parsed = dataUrlToBytes(l.picture.src);
+  const type = parsed && IMAGE_TYPES[parsed.mime];
+  if (!type) return [hfParagraph(l.text, align)];
+  const p = l.picture;
+  const under = l.textTop !== undefined || !l.text;
+  const emu = (mm: number) => Math.round(mm * 36000);
+  const run = new ImageRun({
+    type, data: parsed.bytes,
+    transformation: { width: Math.round((p.width / 25.4) * 96), height: Math.round((p.height / 25.4) * 96) },
+    ...(under ? {} : {
+      floating: {
+        horizontalPosition: { relative: HorizontalPositionRelativeFrom.MARGIN, align: p.align as (typeof HorizontalPositionAlign)[keyof typeof HorizontalPositionAlign] },
+        verticalPosition: { relative: VerticalPositionRelativeFrom.PAGE, offset: emu(offset + p.top) },
+        wrap: { type: TextWrappingType.NONE },
+        allowOverlap: true,
+      },
+    }),
+  });
+  const single = { before: 0, after: 0, line: 240, lineRule: LineRuleType.AUTO };
+  if (under) return [new Paragraph({ alignment: ALIGN[p.align], spacing: single, children: [run] }), ...(l.text ? [hfParagraph(l.text, align)] : [])];
+  return [hfParagraph(l.text, align, [run])];
+}
+
+function hfParagraph(text: string, alignment: (typeof AlignmentType)[keyof typeof AlignmentType], before: ParagraphChild[] = []) {
   const parts: (string | (typeof PageNumber)[keyof typeof PageNumber])[] = [];
   for (const piece of text.split(/(\{PAGE\}|\{PAGES\})/)) {
     if (piece === "{PAGE}") parts.push(PageNumber.CURRENT);
     else if (piece === "{PAGES}") parts.push(PageNumber.TOTAL_PAGES);
     else if (piece) parts.push(piece);
   }
-  return new Paragraph({ alignment, children: [new TextRun({ children: parts, size: 18, color: "666666" })] });
+  return new Paragraph({ alignment, children: [...before, new TextRun({ children: parts, size: 18, color: "666666" })] });
 }
 
 interface BlockOpts {
@@ -248,7 +292,18 @@ function layout(n: JSONContent, opts: BlockOpts): Pick<IParagraphOptions, "align
 
 function blocks(nodes: JSONContent[], ctx: Ctx, opts: BlockOpts): FileChild[] {
   const out: FileChild[] = [];
-  for (const n of nodes) out.push(...block(n, ctx, opts));
+  // A picture with text round it is anchored to the paragraph that follows it.
+  const settle = () => { if (ctx.floating.length) out.push(new Paragraph({ children: ctx.floating.splice(0) })); };
+  for (const n of nodes) {
+    if (OBJECTS.has(n.type ?? "") && n.attrs?.wrap) {
+      const run = objectRun(n, ctx);
+      if (run) ctx.floating.push(run);
+      continue;
+    }
+    if (!TAKES_FLOATS.has(n.type ?? "")) settle();
+    out.push(...block(n, ctx, opts));
+  }
+  settle();
   return out;
 }
 
@@ -257,7 +312,7 @@ function block(n: JSONContent, ctx: Ctx, opts: BlockOpts): FileChild[] {
     case "paragraph":
       return [
         new Paragraph({
-          children: inlines(n.content ?? [], ctx),
+          children: [...ctx.floating.splice(0), ...inlines(n.content ?? [], ctx)],
           ...layout(n, opts),
           style: n.attrs?.styleName === "title" ? "Title" : n.attrs?.styleName === "subtitle" ? "Subtitle" : opts.style,
           numbering: opts.list ? { reference: opts.list.reference, level: opts.listLevel, instance: opts.list.instance } : undefined,
@@ -266,7 +321,7 @@ function block(n: JSONContent, ctx: Ctx, opts: BlockOpts): FileChild[] {
     case "heading":
       return [
         new Paragraph({
-          children: inlines(n.content ?? [], ctx),
+          children: [...ctx.floating.splice(0), ...inlines(n.content ?? [], ctx)],
           heading: HEADINGS[Math.min(6, Math.max(1, n.attrs?.level ?? 1))],
           ...layout(n, opts),
         }),
@@ -296,7 +351,9 @@ function block(n: JSONContent, ctx: Ctx, opts: BlockOpts): FileChild[] {
     case "pageBreak":
       return [new Paragraph({ children: [new PageBreak()] })];
     case "image":
-      return [new Paragraph({ alignment: ALIGN[n.attrs?.align] ?? AlignmentType.LEFT, children: [imageRun(n, ctx)].filter(Boolean) as ParagraphChild[] })];
+    case "chart":
+    case "shape":
+      return [new Paragraph({ alignment: ALIGN[n.attrs?.align] ?? AlignmentType.LEFT, children: [objectRun(n, ctx)].filter(Boolean) as ParagraphChild[] })];
     case "table":
       return [table(n, ctx)];
     case "tableOfContents":
@@ -386,14 +443,27 @@ function table(n: JSONContent, ctx: Ctx): Table {
   });
 }
 
+const OBJECTS = new Set(["image", "chart", "shape"]);
+const TAKES_FLOATS = new Set(["paragraph", "heading", "bulletList", "orderedList", "taskList", "blockquote"]);
+const IMAGE_TYPES: Record<string, "png" | "jpg" | "gif" | "bmp"> = {
+  "image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg", "image/gif": "gif", "image/bmp": "bmp",
+};
+
+/** A picture, chart or shape. */
+function objectRun(n: JSONContent, ctx: Ctx): ParagraphChild | null {
+  if (n.type === "image") return imageRun(n, ctx);
+  const a = n.attrs ?? {};
+  const scale = Math.min(1, ctx.contentWidthPx / (Number(a.width) || 1));
+  const placed = { width: Number(a.width) * scale, height: Number(a.height) * scale, alt: a.alt ?? "", wrap: a.wrap };
+  const data = JSON.stringify(a.data);
+  return new TextRun(n.type === "chart" ? ctx.parts.chart(parseChart(data), placed) : ctx.parts.shape(parseShape(data), placed));
+}
+
 function imageRun(n: JSONContent, ctx: Ctx): ImageRun | null {
   const src: string = n.attrs?.src ?? "";
   const parsed = dataUrlToBytes(src);
   if (!parsed) return null;
-  const typeMap: Record<string, "png" | "jpg" | "gif" | "bmp"> = {
-    "image/png": "png", "image/jpeg": "jpg", "image/jpg": "jpg", "image/gif": "gif", "image/bmp": "bmp",
-  };
-  const type = typeMap[parsed.mime];
+  const type = IMAGE_TYPES[parsed.mime];
   if (!type) return null;
   const natural = ctx.sizer(src) ?? { width: 400, height: 300 };
   let width = Number(n.attrs?.width) || natural.width;
@@ -406,6 +476,15 @@ function imageRun(n: JSONContent, ctx: Ctx): ImageRun | null {
     type,
     data: parsed.bytes,
     transformation: { width: Math.round(width), height: Math.round(height) },
+    ...(n.attrs?.wrap ? {
+      floating: {
+        horizontalPosition: { relative: HorizontalPositionRelativeFrom.COLUMN, align: n.attrs.wrap },
+        verticalPosition: { relative: VerticalPositionRelativeFrom.PARAGRAPH, offset: 0 },
+        wrap: { type: TextWrappingType.SQUARE, side: TextWrappingSide.BOTH_SIDES },
+        margins: { top: 0, bottom: 0, left: 133350, right: 133350 },
+        allowOverlap: true,
+      },
+    } : {}),
     altText: n.attrs?.alt ? { name: n.attrs.alt, description: n.attrs.alt, title: n.attrs.alt } : undefined,
   });
 }
@@ -474,6 +553,10 @@ function inline(n: JSONContent, marks: NonNullable<JSONContent["marks"]>, ctx: C
   if (n.type === "image") {
     const img = imageRun(n, ctx);
     if (img) out.push(img);
+    return;
+  }
+  if (n.type === "equation") {
+    out.push(new TextRun(ctx.parts.equation(latexToOmml(n.attrs?.latex ?? "", n.attrs?.display), !!n.attrs?.display)));
     return;
   }
   if (n.type === "footnote") {

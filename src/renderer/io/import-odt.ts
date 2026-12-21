@@ -71,9 +71,30 @@ export async function importOdt(buf: ArrayBuffer): Promise<ImportResult> {
   const stylesDoc = stylesXml ? parser.parseFromString(stylesXml, "application/xml") : null;
   const styles = readStyles(stylesDoc ? [stylesDoc, content] : [content]);
   const warnings: string[] = [];
+  const formulas = new Map<string, string>();
+  for (const name of Object.keys(zip.files)) {
+    // Equations written by this app carry their original text.
+    const m = /^([^/]+)\/content\.xml$/.exec(name);
+    const latex = m && parser.parseFromString(await zip.file(name)!.async("string"), "application/xml").getElementsByTagName("annotation")[0];
+    if (m && latex?.getAttribute("encoding") === "application/x-tex") formulas.set(m[1], latex.textContent ?? "");
+  }
+  const wrapStyle = (name: string | null): string => {
+    for (const d of [content, stylesDoc])
+      for (const s of Array.from(d?.getElementsByTagNameNS(STYLE, "graphic-properties") ?? [])) {
+        if ((s.parentNode as Element).getAttributeNS(STYLE, "name") !== name) continue;
+        const side = s.getAttributeNS(STYLE, "horizontal-pos");
+        if (/^(left|right|parallel|dynamic)$/.test(s.getAttributeNS(STYLE, "wrap") ?? "") && (side === "left" || side === "right")) return side;
+      }
+    return "";
+  };
+  const px = (v: string | null) => {
+    const n = parseFloat(v ?? "");
+    const k = { in: 96, cm: 37.795, mm: 3.7795, pt: 1.3333, px: 1 }[/[a-z]+$/.exec(v ?? "")?.[0] ?? ""];
+    return n && k ? Math.round(n * k) : 0;
+  };
   const images = new Map<string, string>();
   for (const name of Object.keys(zip.files)) {
-    if (/^Pictures\//.test(name)) {
+    if (/^Pictures\/./.test(name) && !zip.files[name].dir) {
       const ext = name.split(".").pop()!.toLowerCase().replace("jpg", "jpeg");
       images.set(name, `data:image/${ext === "svg" ? "svg+xml" : ext};base64,${await zip.file(name)!.async("base64")}`);
     }
@@ -128,7 +149,14 @@ export async function importOdt(buf: ArrayBuffer): Promise<ImportResult> {
       }
       if (el.localName === "frame") {
         const img = el.getElementsByTagNameNS(DRAW, "image")[0];
-        return img ? inline(img) : "";
+        const object = el.getElementsByTagNameNS(DRAW, "object")[0]?.getAttributeNS(XLINK, "href")?.replace(/^\.\//, "").replace(/\/$/, "");
+        const latex = object ? formulas.get(object) : undefined;
+        if (latex) return `<span data-equation="${esc(latex)}"></span>`;
+        if (!img) return "";
+        const SVG = "urn:oasis:names:tc:opendocument:xmlns:svg-compatible:1.0";
+        const w = px(el.getAttributeNS(SVG, "width")), h = px(el.getAttributeNS(SVG, "height"));
+        const side = wrapStyle(el.getAttributeNS(DRAW, "style-name"));
+        return inline(img).replace(/>$/, `${w && h ? ` width="${w}" height="${h}"` : ""}${side ? ` data-wrap="${side}"` : ""}>`);
       }
       return "";
     }
@@ -208,7 +236,13 @@ export async function importOdt(buf: ArrayBuffer): Promise<ImportResult> {
     const right = mm(pl.getAttributeNS(FO, "margin-right"));
     const bottom = mm(pl.getAttributeNS(FO, "margin-bottom"));
     const left = mm(pl.getAttributeNS(FO, "margin-left"));
-    if (top !== undefined && right !== undefined && bottom !== undefined && left !== undefined) page = { ...(page ?? {}), margins: { top, right, bottom, left } };
+    // Headers and footers take their space from inside the margin.
+    const room = (kind: string) => {
+      const hf = (pl.parentNode as Element).getElementsByTagNameNS(STYLE, `${kind}-style`)[0]?.getElementsByTagNameNS(STYLE, "header-footer-properties")[0];
+      return hf ? (mm(hf.getAttributeNS(FO, "min-height")) ?? 0) + (mm(hf.getAttributeNS(FO, kind === "header" ? "margin-bottom" : "margin-top")) ?? 0) : 0;
+    };
+    if (top !== undefined && right !== undefined && bottom !== undefined && left !== undefined) page = { ...(page ?? {}), margins: { top: Math.round((top + room("header")) * 10) / 10, right, bottom: Math.round((bottom + room("footer")) * 10) / 10, left } };
   }
-  return { html: html || "<p></p>", warnings, page };
+  // Saving over the original would lose what isn't read above.
+  return { html: html || "<p></p>", warnings, page, lost: ["some OpenDocument formatting (such as headers, spacing and table styles)"] };
 }

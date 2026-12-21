@@ -117,6 +117,98 @@ describe("Word import", () => {
   });
 });
 
+const D = 'xmlns:wp="wp" xmlns:a="a" xmlns:c="c" xmlns:pic="pic" xmlns:wps="wps" xmlns:mc="mc" xmlns:m="m"';
+const PNG = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==";
+const anchor = (h: string, wrap: string, graphic: string, v = 'relativeFrom="paragraph"><wp:posOffset>0</wp:posOffset>') =>
+  `<w:drawing ${D}><wp:anchor><wp:positionH relativeFrom="column">${h}</wp:positionH><wp:positionV ${v}</wp:positionV><wp:extent cx="1905000" cy="952500"/>${wrap}<wp:docPr id="1" name="x" descr="A dot"/>${graphic}</wp:anchor></w:drawing>`;
+const blip = (id: string) => `<a:graphic><pic:pic><a:blip r:embed="${id}"/></pic:pic></a:graphic>`;
+
+describe("Word pictures, charts, shapes and equations", () => {
+  const media = { "word/media/image1.png": Buffer.from(PNG, "base64") as unknown as string };
+  const rel = (id: string, target: string) => `<Relationship Id="${id}" Type="t" Target="${target}"/>`;
+
+  it("keeps text wrapping round a picture without splitting the paragraph", async () => {
+    const d = await word(p(r("Before ") + `<w:r>${anchor("<wp:align>right</wp:align>", "<wp:wrapSquare/>", blip("p1"))}</w:r>` + r("after")), media, rel("p1", "media/image1.png"));
+    expect(d.html).toMatch(/^<img src="data:image\/png[^>]* alt="A dot" width="200" height="100" data-wrap="right"><p>Before after<\/p>$/);
+    expect(d.lost).toEqual([]);
+    const far = await word(p(`<w:r>${anchor("<wp:posOffset>3900000</wp:posOffset>", "<wp:wrapTight/>", blip("p1"))}</w:r>` + r("x")), media, rel("p1", "media/image1.png"));
+    expect(far.html).toContain('data-wrap="right"');
+    expect(far.lost!.join()).toContain("exact position");
+  });
+
+  it("reads a chart's data, type and colours", async () => {
+    const pts = (...v: (string | number)[]) => `<c:ptCount val="${v.length}"/>${v.map((x, i) => `<c:pt idx="${i}"><c:v>${x}</c:v></c:pt>`).join("")}`;
+    const ser = (name: string, fill: string, ...v: number[]) => `<c:ser><c:tx><c:strRef><c:strCache>${pts(name)}</c:strCache></c:strRef></c:tx><c:spPr><a:solidFill>${fill}</a:solidFill></c:spPr><c:cat><c:strRef><c:strCache>${pts("North", "South")}</c:strCache></c:strRef></c:cat><c:val><c:numRef><c:numCache>${pts(...v)}</c:numCache></c:numRef></c:val></c:ser>`;
+    const chart = `<c:chartSpace ${D}><c:chart><c:title><c:tx><c:rich><a:p><a:r><a:t>Sales &amp; costs</a:t></a:r></a:p></c:rich></c:tx></c:title><c:plotArea><c:barChart><c:barDir val="bar"/><c:grouping val="stacked"/>${ser("A", '<a:srgbClr val="FF0000"/>', 1, 2.5)}${ser("B", '<a:schemeClr val="accent1"><a:lumMod val="50000"/></a:schemeClr>', -3, 4)}</c:barChart></c:plotArea></c:chart></c:chartSpace>`;
+    const theme = { "word/theme/theme1.xml": '<a:theme xmlns:a="a"><a:clrScheme><a:accent1><a:srgbClr val="4472C4"/></a:accent1></a:clrScheme></a:theme>' };
+    const d = await word(p(`<w:r><w:drawing ${D}><wp:inline><wp:extent cx="4572000" cy="2743200"/><wp:docPr id="1" name="Chart 1"/><a:graphic><a:graphicData><c:chart r:id="c1"/></a:graphicData></a:graphic></wp:inline></w:drawing></w:r>`), { "word/charts/chart1.xml": chart, ...theme }, rel("c1", "charts/chart1.xml"));
+    const json = /data-chart="([^"]*)"/.exec(d.html)![1].replace(/&quot;/g, '"').replace(/&amp;/g, "&");
+    expect(JSON.parse(json)).toEqual({ kind: "bar", title: "Sales & costs", labels: ["North", "South"], stacked: true, series: [{ name: "A", values: [1, 2.5], color: "#ff0000" }, { name: "B", values: [-3, 4], color: "#223962" }] });
+    expect(d.html).toContain('width="480" height="288"');
+    expect(d.lost!.join()).toContain("chart styling");
+  });
+
+  it("reads shapes with their text, and says when it can't", async () => {
+    const shape = (prst: string) => `<w:r><mc:AlternateContent ${D}><mc:Choice Requires="wps">${anchor("<wp:align>left</wp:align>", "<wp:wrapSquare/>", `<a:graphic><a:graphicData><wps:wsp><wps:spPr><a:prstGeom prst="${prst}"/><a:solidFill><a:srgbClr val="FFEE00"/></a:solidFill><a:ln w="25400"><a:noFill/></a:ln></wps:spPr><wps:txbx><w:txbxContent><w:p><w:pPr><w:jc w:val="center"/></w:pPr>${r("Hello", '<w:sz w:val="32"/>')}</w:p><w:p>${r("there", '<w:sz w:val="32"/>')}</w:p></w:txbxContent></wps:txbx></wps:wsp></a:graphicData></a:graphic>`)}</mc:Choice><mc:Fallback><w:pict/></mc:Fallback></mc:AlternateContent></w:r>`;
+    const d = await word(p(shape("ellipse") + r("text")));
+    const data = JSON.parse(/data-shape="([^"]*)"/.exec(d.html)![1].replace(/&quot;/g, '"'));
+    expect(data).toMatchObject({ kind: "ellipse", fill: "#ffee00", line: null, lineWidth: 2, text: "Hello\nthere", textSize: 16, textAlign: "center" });
+    expect(d.lost).toEqual([]);
+    expect((await word(p(shape("cloud")))).lost!.join()).toContain("text boxes");
+  });
+
+  it("reads equations", async () => {
+    const M = 'xmlns:m="http://schemas.openxmlformats.org/officeDocument/2006/math"';
+    const mr = (t: string) => `<m:r><m:t>${t}</m:t></m:r>`;
+    const d = await word(p(r("If ") + `<m:oMath ${M}><m:f><m:num>${mr("𝑎+1")}</m:num><m:den>${mr("π")}</m:den></m:f></m:oMath>`) + p(`<m:oMathPara ${M}><m:oMath><m:sSup><m:e>${mr("x")}</m:e><m:sup>${mr("2")}</m:sup></m:sSup></m:oMath></m:oMathPara>`));
+    expect(d.html).toBe('<p>If <span data-equation="\\frac{a+1}{\\pi }"></span></p><p style="text-align: center"><span data-equation="x^{2}" data-display=""></span></p>');
+    expect(d.lost).toEqual([]);
+  });
+
+  it("reads a logo in the header and makes room for it", async () => {
+    const logo = `<w:drawing ${D}><wp:inline><wp:extent cx="1905000" cy="1905000"/><a:graphic><pic:pic><a:blip r:embed="h1"/></pic:pic></a:graphic></wp:inline></w:drawing>`;
+    const d = await word(p(r("x")), {
+      ...media,
+      "word/header1.xml": `<w:hdr ${W}>${p(`<w:r>${logo}</w:r>`, '<w:jc w:val="right"/>')}${p(r("Acme"))}</w:hdr>`,
+      "word/_rels/header1.xml.rels": `<Relationships>${rel("h1", "media/image1.png")}</Relationships>`,
+    }, rel("rh", "header1.xml"), '<w:headerReference w:type="default" r:id="rh"/>');
+    expect(d.header).toBe("Acme");
+    expect(d.extras).toMatchObject({ headerAlign: "left", headerPicture: { width: 200, height: 200, align: "right" } });
+    expect(d.page!.margins!.top).toBeGreaterThan(65);
+  });
+
+  it("writes them all back so they reopen the same", async () => {
+    const settings = { ...defaultDocSettings({ size: "A4", orientation: "portrait", margins: { top: 30, right: 20, bottom: 30, left: 20 } }, "classic"), header: "Acme", headerAlign: "left" as const, headerPicture: { src: `data:image/png;base64,${PNG}`, width: 60, height: 40, align: "right" as const } };
+    const shape = { kind: "wedgeRoundRectCallout", fill: "#ffe08a", line: null, lineWidth: 1, text: "Hi & bye\nnow", textColor: "#112233", textSize: 12, textAlign: "center" };
+    const chart = { kind: "pie", title: "T", labels: ["a", "b"], series: [{ name: "s", values: [1, 2] }, { name: "hidden", values: [3, 4] }] };
+    const doc: JSONContent = { type: "doc", content: [
+      { type: "shape", attrs: { data: shape, width: 200, height: 90, wrap: "right" } },
+      { type: "paragraph", content: [{ type: "text", text: "Beside " }, { type: "equation", attrs: { latex: "\\sqrt{x}" } }] },
+      { type: "chart", attrs: { data: chart, width: 300, height: 200, align: "center" } },
+      { type: "image", attrs: { src: `data:image/png;base64,${PNG}`, width: 50, wrap: "left" } },
+      { type: "paragraph", content: [{ type: "text", text: "End" }] },
+    ] };
+    const b64 = await exportDocx(doc, settings, () => ({ width: 1, height: 1 }));
+    const zip = await JSZip.loadAsync(b64, { base64: true });
+    for (const f of Object.keys(zip.files).filter((n) => /\.(xml|rels)$/.test(n))) {
+      const errors: string[] = [];
+      new XmlParser({ errorHandler: (_level: string, m: string) => { errors.push(m); } }).parseFromString(await zip.file(f)!.async("string"), "text/xml");
+      expect(errors, f).toEqual([]);
+    }
+    expect(await zip.file("word/document.xml")!.async("string")).not.toMatch(/\uE010/);
+    expect(await zip.file("[Content_Types].xml")!.async("string")).toContain("/word/charts/chart1.xml");
+    const book = await JSZip.loadAsync(await zip.file("word/embeddings/Microsoft_Excel_Sheet1.xlsx")!.async("uint8array"));
+    expect(await book.file("xl/worksheets/sheet1.xml")!.async("string")).toContain('<c r="C3"><v>4</v></c>');
+    const d = await readDocx(Buffer.from(b64, "base64"));
+    expect(d.lost).toEqual([]);
+    const data = (n: string) => JSON.parse(new RegExp(`data-${n}="([^"]*)"`).exec(d.html)![1].replace(/&quot;/g, '"').replace(/&amp;/g, "&"));
+    expect(data("shape")).toEqual(shape);
+    expect(data("chart")).toEqual(chart);
+    expect(d.html).toMatch(/width="200" height="90" data-wrap="right"><p>Beside <span data-equation="\\sqrt\{x\}"><\/span><\/p><img data-chart=[^>]*width="300" height="200" data-align="center"><img src=[^>]*data-wrap="left"><p>End<\/p>$/);
+    expect(d.extras).toMatchObject({ headerAlign: "left", headerPicture: { width: 60, height: 40, align: "right" } });
+  });
+});
+
 describe("saving and reopening a Word file", () => {
   it("keeps everything the app can make", async () => {
     const t = (text: string, ...marks: JSONContent[]) => ({ type: "text", text, ...(marks.length ? { marks } : {}) }) as JSONContent;

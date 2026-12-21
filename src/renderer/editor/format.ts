@@ -26,6 +26,7 @@ declare module "@tiptap/core" {
       setParagraphFormat: (patch: Partial<ParagraphFormat>) => ReturnType;
       changeIndent: (deltaPt: number) => ReturnType;
       setImageAlign: (align: string) => ReturnType;
+      setObjectWrap: (wrap: "left" | "right" | null) => ReturnType;
     };
     footnote: { insertFootnote: (text: string) => ReturnType };
   }
@@ -49,6 +50,8 @@ const ptAttr = (cssName: string, prop: "marginLeft" | "marginRight" | "textInden
 });
 
 const BLOCKS = ["paragraph", "heading"];
+/** Things that can be aligned, resized and have text wrapped round them. */
+export const OBJECTS = ["image", "chart", "shape"];
 
 function parseLine(el: HTMLElement): string | null {
   const v = el.style.lineHeight;
@@ -118,12 +121,21 @@ export const ParagraphFormatting = Extension.create({
         },
       },
       {
-        types: ["image"],
+        types: OBJECTS,
         attributes: {
           align: {
             default: null,
             parseHTML: (el: HTMLElement) => el.getAttribute("data-align"),
             renderHTML: (a: Record<string, unknown>) => (a.align ? { "data-align": a.align } : {}),
+          },
+          // The side it sits on while the text flows round it.
+          wrap: {
+            default: null,
+            parseHTML: (el: HTMLElement) => {
+              const v = el.getAttribute("data-wrap");
+              return v === "left" || v === "right" ? v : null;
+            },
+            renderHTML: (a: Record<string, unknown>) => (a.wrap ? { "data-wrap": a.wrap } : {}),
           },
         },
       },
@@ -183,7 +195,16 @@ export const ParagraphFormatting = Extension.create({
         },
       setImageAlign:
         (align) =>
-        ({ commands, editor }) => editor.isActive("image") && commands.updateAttributes("image", { align }),
+        ({ commands, editor }) => {
+          const type = OBJECTS.find((t) => editor.isActive(t));
+          return !!type && commands.updateAttributes(type, { align, wrap: null });
+        },
+      setObjectWrap:
+        (wrap) =>
+        ({ commands, editor }) => {
+          const type = OBJECTS.find((t) => editor.isActive(t));
+          return !!type && commands.updateAttributes(type, { wrap });
+        },
     };
   },
   addKeyboardShortcuts() {
