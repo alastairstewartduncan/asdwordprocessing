@@ -1,6 +1,6 @@
 // Word template (.dotx) and EPUB e-book export.
 import JSZip from "jszip";
-import { themeById, type DocSettings } from "../doc/model";
+import { themeOf, themeCss, type DocSettings } from "../doc/model";
 import { dataUrlToBytes, escapeXml } from "./style-utils";
 
 /** A Word template is a .docx whose main part is marked as a template. */
@@ -13,7 +13,7 @@ export async function docxToDotx(docxBase64: string): Promise<string> {
 
 /** EPUB 3 e-book: one chapter per top-level heading, with a table of contents. */
 export async function exportEpub(bodyHtml: string, settings: DocSettings): Promise<string> {
-  const t = themeById(settings.theme);
+  const t = themeOf(settings);
   const title = settings.title || "Document";
   const zip = new JSZip();
   zip.file("mimetype", "application/epub+zip", { compression: "STORE" });
@@ -61,7 +61,8 @@ export async function exportEpub(bodyHtml: string, settings: DocSettings): Promi
     zip.file(`OEBPS/chapter${i + 1}.xhtml`, xhtml(c.title, body));
   });
   zip.file("OEBPS/style.css", `body { font-family: "${t.bodyFont}", serif; line-height: ${t.lineHeight}; }
-h1, h2, h3, h4 { font-family: "${t.headingFont}", sans-serif; color: ${t.headingColor}; }
+${themeCss(t, "body")}
+table[data-no-borders] td, table[data-no-borders] th { border: 0 !important; }
 table { border-collapse: collapse; } td, th { border: 1px solid #999; padding: 4px; }
 img { max-width: 100%; } blockquote { font-style: italic; margin-left: 2em; }`);
   zip.file("OEBPS/nav.xhtml", xhtml("Contents", `<nav epub:type="toc" id="toc"><h1>Contents</h1><ol>${chapters.map((c, i) => `<li><a href="chapter${i + 1}.xhtml">${escapeXml(c.title)}</a></li>`).join("")}</ol></nav>`));

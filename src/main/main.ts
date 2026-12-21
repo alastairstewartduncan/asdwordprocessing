@@ -141,10 +141,6 @@ function withExt(name: string, ext: string) {
   return name.replace(/\.[^.\\/]+$/, "") + "." + ext;
 }
 
-function mmToIn(mm: number) {
-  return mm / 25.4;
-}
-
 // ---------- IPC ----------
 
 function registerIpc() {
@@ -374,7 +370,6 @@ function registerIpc() {
 }
 
 async function renderPdf(req: PdfRequest): Promise<Buffer> {
-  const m = req.page.margins;
   // The page margins are painted with the window background, so make it white while rendering.
   win!.setBackgroundColor("#ffffff");
   try {
@@ -382,12 +377,11 @@ async function renderPdf(req: PdfRequest): Promise<Buffer> {
       pageSize: req.page.size,
       landscape: req.page.orientation === "landscape",
       printBackground: true,
-      margins: { top: mmToIn(m.top), bottom: mmToIn(m.bottom), left: mmToIn(m.left), right: mmToIn(m.right) },
-      displayHeaderFooter: req.pageNumbers,
-      headerTemplate: "<span></span>",
-      footerTemplate:
-        '<div style="width:100%;font-size:9px;color:#666;text-align:center;font-family:Segoe UI,Arial,sans-serif">' +
-        'Page <span class="pageNumber"></span> of <span class="totalPages"></span></div>',
+      // Margins, headers and footers come from the page's own @page rules.
+      preferCSSPageSize: true,
+      // Headings become PDF bookmarks, and the file is tagged for screen readers.
+      generateTaggedPDF: true,
+      generateDocumentOutline: true,
     });
   } finally {
     win!.setBackgroundColor("#e9eaee");

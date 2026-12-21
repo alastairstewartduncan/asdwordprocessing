@@ -48,7 +48,6 @@ export interface PdfRequest {
   suggestedName?: string;
   page: PageSetup;
   title?: string;
-  pageNumbers: boolean;
 }
 
 export interface PrintRequest {

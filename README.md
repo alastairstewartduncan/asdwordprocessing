@@ -9,22 +9,28 @@ A Windows word processor with a familiar ribbon layout, Microsoft Word (.docx) s
 **Writing and formatting**
 - Ribbon with Home, Insert, Design, Layout, References, Mailings, Review, View and AI tabs, a quick access toolbar, a File backstage and a status bar with word count and zoom.
 - Fonts from your PC, sizes, bold/italic/underline/strike, subscript/superscript, text colour and highlight, Format Painter.
-- Styles gallery (Normal, Headings 1–4, Quote, Code), bullets and numbering, alignment, line spacing.
+- Real pages on screen: text flows from page to page as you type, with headers, footers and page numbers where they will print.
+- Styles gallery (Normal, Title, Subtitle, Headings 1–4, Quote, Code), bullets and numbering, alignment, and paragraph indents, spacing, line spacing, shading and "start on a new page".
+- Tab and Shift+Tab, small caps and all caps.
 - Document styles (Classic, Modern, Professional, Elegant, Clean, Typewriter) that set fonts and heading colours.
 - Tables (insert grid, add/delete rows and columns, merge/split, header row), pictures (resizable), links, symbols, dates, horizontal lines.
 - Page setup: A4, Letter, Legal, A5, portrait/landscape, margin presets, one to three columns, page breaks.
-- Headers and footers with page numbers (`{PAGE}` and `{PAGES}`), and a table of contents built from your headings.
+- Headers and footers with page numbers (`{PAGE}` and `{PAGES}`) and an optional different first page.
+- Footnotes, and a table of contents with page numbers that keeps itself up to date.
 
 **Files**
 - Open: Word (.docx, plus .dotx templates and .docm, which open as a new document), OpenDocument (.odt), Rich Text (.rtf), HTML, Markdown, plain text and CSV (as a table). Drag a file onto the window to open it.
 - Save and export: Word (.docx, the default), Word template (.dotx), PDF, OpenDocument (.odt), Rich Text (.rtf), HTML, Markdown, plain text and EPUB e-book.
 - Print with your page size, orientation and margins.
+- Opening a Word file keeps its fonts, sizes, colours, styles, spacing, lists, tables, headers and footers, footnotes, **comments and tracked changes**.
+- If a Word file contains something the app can't keep, it tells you and offers to save a copy before it touches your original. AutoSave waits until you've chosen.
 - Word exports keep headings, lists, tables, images, links, fonts, colours, page setup, headers/footers, **comments and tracked changes**.
 
 **Review**
 - Track changes (insertions and deletions with author and time), accept/reject one or all, previous/next change.
 - Comments pane with edit and resolve.
 - UK English spellcheck with right-click suggestions.
+- Editor (F7): a free, offline check for grammar slips, wordiness and accessibility. No AI key or internet needed.
 - Word count with Flesch reading ease and grade level.
 
 **AI assistant** (Ctrl+Shift+A)
@@ -99,11 +105,14 @@ Project layout:
 | `src/renderer/io` | Importers (.docx, .odt, .rtf, .csv…) and exporters (.docx, .dotx, .odt, .rtf, .html, .md, .epub) |
 | `src/mobile` | The Android version of the bridge (files, print, share, AI over Android networking) and phone layout |
 | `android` | The Android project, including the app's native plugin (`AsdNativePlugin.java`) |
-| `test` | Unit tests and the end-to-end smoke test |
+| `test` | Unit tests and the end-to-end tests |
 
 ## Known limitations
 
-- The on-screen page view marks page boundaries but doesn't reflow content page by page; printing and PDF export paginate properly.
-- Opening .docx keeps text, headings, lists, tables, images, links and page size, but not every Word formatting detail (for example custom fonts and colours, comments and tracked changes are not read back in yet). Old `.doc` files need converting to `.docx` first.
+- Opening .docx doesn't keep pictures in headers and footers, charts, SmartArt, shapes, equations, text wrapped around pictures, or different page layouts within one document. The app lists what is missing before you save over the original.
+- Footnotes show at the end of the document on screen, in print and in PDF. In Word, OpenDocument and Rich Text files they sit at the bottom of the page.
+- In a document with two or three columns, a page break moves to the next column on screen.
+- Page view needs an up-to-date Android System WebView on phones; older ones show one long page.
+- Old `.doc` files need converting to `.docx` first.
 
 Word is a trademark of Microsoft Corporation. This project is not affiliated with Microsoft.

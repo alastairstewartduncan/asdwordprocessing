@@ -2,7 +2,8 @@
 import "./styles.css";
 import { S } from "./state";
 import { createEditor } from "./editor";
-import { defaultDocSettings, themeById, PAGE_SIZES_MM, fillTokens } from "./doc/model";
+import { defaultDocSettings, themeOf, themeCss, lineFactor, DEFAULT_SPACE_AFTER } from "./doc/model";
+import { currentPage, layoutPages, syncContents } from "./layout";
 import { h, icon } from "./ui/dom";
 import { buildRibbon, updateRibbon, loadSystemFonts, selectTab } from "./ui/ribbon";
 import { buildBackstage, openBackstage, closeBackstage } from "./ui/backstage";
@@ -45,11 +46,9 @@ async function boot() {
   );
 
   // ----- document canvas -----
-  const headerArea = h("div", { class: "hf-area header-area", id: "header-area", title: "Double-click to edit the header", ondblclick: () => run("ins.headerFooter") });
-  const footerArea = h("div", { class: "hf-area footer-area", id: "footer-area", title: "Double-click to edit the footer", ondblclick: () => run("ins.headerFooter") });
   const editorHost = h("div", { class: "editor-host", id: "editor-host" });
   const pageLines = h("div", { class: "page-lines", id: "page-lines" });
-  const page = h("div", { class: "page", id: "page" }, headerArea, pageLines, editorHost, footerArea);
+  const page = h("div", { class: "page", id: "page" }, pageLines, editorHost);
   const canvas = h("div", { class: "canvas", id: "canvas" }, h("div", { class: "page-wrap", id: "page-wrap" }, page));
   canvas.addEventListener("mousedown", (e) => {
     // Clicking the grey area beside the page puts the cursor at the end, like Word.
@@ -57,6 +56,18 @@ async function boot() {
       e.preventDefault();
       S.editor.commands.focus("end");
     }
+  });
+  canvas.addEventListener("dblclick", (e) => {
+    // The headers and footers sit behind the text layer, so look through it.
+    if (document.elementsFromPoint(e.clientX, e.clientY).some((x) => x.classList.contains("hf-area"))) run("ins.headerFooter");
+  });
+  canvas.addEventListener("click", (e) => {
+    const t = e.target as HTMLElement;
+    const item = t.closest<HTMLElement>(".toc-item");
+    if (item) gotoHeading(+item.dataset.tocI!);
+    const note = t.closest<HTMLElement>(".footnote-row");
+    if (note) run("ins.footnoteEdit", note);
+    if (t.closest(".footnote-ref")) run("ins.footnoteEdit");
   });
   canvas.addEventListener("wheel", (e) => {
     if (e.ctrlKey) {
@@ -96,7 +107,7 @@ async function boot() {
       ops.markDirty(true);
       ops.scheduleBackgroundSaves();
       const as = document.getElementById("autosave-state");
-      if (as) as.textContent = S.settings.autosave && S.file.path ? "AutoSave on" : "";
+      if (as) as.textContent = S.settings.autosave && S.file.path ? (S.file.lost?.length ? "AutoSave paused to protect the original" : "AutoSave on") : "";
       scheduleLayout();
       refreshComments();
       refreshNav();
@@ -167,38 +178,30 @@ function scheduleRefresh() {
 
 function refreshNow() {
   const d = S.doc;
-  const theme = themeById(d.theme);
+  const theme = themeOf(d);
   document.body.classList.toggle("dark", S.settings.darkMode);
   document.getElementById("title-text")!.textContent = `${S.file.name}${S.dirty ? "" : " · Saved"}`;
   const initials = (S.settings.authorName || "?").split(/\s+/).map((p) => p[0]).join("").slice(0, 2).toUpperCase();
   document.getElementById("user-badge")!.textContent = initials;
 
-  // Page geometry
+  // Fonts and spacing
   const page = document.getElementById("page")!;
-  const [wMm, hMm] = PAGE_SIZES_MM[d.page.size];
-  const land = d.page.orientation === "landscape";
-  const w = land ? hMm : wMm;
-  const m = d.page.margins;
-  page.style.width = `${w}mm`;
-  page.style.padding = `${m.top}mm ${m.right}mm ${m.bottom}mm ${m.left}mm`;
+  const body = lineFactor(theme.bodyFont);
   page.style.setProperty("--body-font", `"${theme.bodyFont}", "Segoe UI", sans-serif`);
   page.style.setProperty("--heading-font", `"${theme.headingFont}", "Segoe UI", sans-serif`);
   page.style.setProperty("--body-size", `${theme.bodySize}pt`);
   page.style.setProperty("--hcolor", theme.headingColor);
-  page.style.setProperty("--lh", String(theme.lineHeight));
+  page.style.setProperty("--lf", String(body));
+  page.style.setProperty("--lh", (theme.lineHeight * body).toFixed(3));
+  page.style.setProperty("--after", `${theme.spaceAfter ?? DEFAULT_SPACE_AFTER}pt`);
   page.style.setProperty("--columns", String(d.columns));
+  page.style.setProperty("--print-columns", d.columns > 1 ? String(d.columns) : "auto");
+  let css = document.getElementById("theme-css");
+  if (!css) document.head.append((css = h("style", { id: "theme-css" })));
+  const rules = themeCss(theme, ".page .doc-content");
+  if (css.textContent !== rules) css.textContent = rules;
   (document.getElementById("page-wrap") as HTMLElement).style.zoom = String(S.zoom);
   document.getElementById("ribbon")!.style.setProperty("--hcolor", theme.headingColor);
-
-  const header = document.getElementById("header-area")!;
-  const footer = document.getElementById("footer-area")!;
-  header.style.height = `${m.top}mm`;
-  footer.style.height = `${m.bottom}mm`;
-  header.textContent = fillTokens(d.header, 1, "#");
-  const footText = d.footer || (d.pageNumbers ? "Page {PAGE} of {PAGES}" : "");
-  footer.textContent = fillTokens(footText, "#", "#");
-  header.classList.toggle("empty", !d.header);
-  footer.classList.toggle("empty", !footText);
 
   // Status bar
   const track = trackKey.getState(S.editor.state)?.on ?? false;
@@ -216,62 +219,34 @@ function refreshNow() {
 
   updateRibbon();
   scheduleLayout();
-  void hMm;
 }
 
 let layoutQueued = false;
+let contentsTimer: number | undefined;
 function scheduleLayout() {
   if (layoutQueued) return;
   layoutQueued = true;
   requestAnimationFrame(() => {
     layoutQueued = false;
-    layoutPages();
+    const total = layoutPages();
+    const st = document.getElementById("st-pages")!;
+    st.textContent = `Page ${currentPage()} of ${total}`;
+    st.dataset.pages = String(total);
+    // The contents table keeps itself up to date, a moment after the typing stops.
+    clearTimeout(contentsTimer);
+    contentsTimer = window.setTimeout(syncContents, 700);
   });
 }
 
-/** Approximate pagination: page breaks push content to the next page, and page boundaries are marked. */
-function layoutPages() {
-  const d = S.doc;
-  const [wMm, hMm] = PAGE_SIZES_MM[d.page.size];
-  const pageHmm = d.page.orientation === "landscape" ? wMm : hMm;
-  const contentH = (pageHmm - d.page.margins.top - d.page.margins.bottom) * MM;
-  const host = document.querySelector<HTMLElement>("#editor-host .ProseMirror");
-  if (!host || contentH <= 50) return;
-
-  const breaks = host.querySelectorAll<HTMLElement>(".page-break");
-  breaks.forEach((b) => (b.style.height = ""));
-  breaks.forEach((b) => {
-    const top = b.offsetTop;
-    const next = (Math.floor(top / contentH) + 1) * contentH;
-    b.style.height = `${Math.max(20, next - top)}px`;
+function gotoHeading(index: number) {
+  let i = 0;
+  let target = -1;
+  S.editor.state.doc.descendants((n, pos) => {
+    if (n.type.name === "heading" && n.textContent.trim() && i++ === index) target = pos;
   });
-
-  const total = Math.max(1, Math.ceil((host.scrollHeight - 2) / contentH));
-  host.style.minHeight = `${total * contentH}px`;
-
-  const lines = document.getElementById("page-lines")!;
-  lines.innerHTML = "";
-  const top = d.page.margins.top * MM;
-  for (let i = 1; i < total; i++) {
-    lines.append(h("div", { class: "page-line", style: `top:${top + i * contentH}px` }, h("span", {}, `Page ${i + 1}`)));
-  }
-
-  // Caret page
-  let current = 1;
-  try {
-    const caret = S.editor.view.coordsAtPos(S.editor.state.selection.head);
-    const hostTop = host.getBoundingClientRect().top;
-    current = Math.min(total, Math.floor(((caret.top - hostTop) / S.zoom) / contentH) + 1);
-  } catch {
-    /* view not ready */
-  }
-  const st = document.getElementById("st-pages")!;
-  st.textContent = `Page ${Math.max(1, current)} of ${total}`;
-  st.dataset.pages = String(total);
-  const footer = document.getElementById("footer-area")!;
-  if (!footer.classList.contains("empty")) footer.textContent = fillTokens(d.footer || "Page {PAGE} of {PAGES}", total, total);
-  const header = document.getElementById("header-area")!;
-  if (!header.classList.contains("empty")) header.textContent = fillTokens(d.header, 1, total);
+  if (target < 0) return;
+  S.editor.chain().focus().setTextSelection(target + 1).run();
+  (S.editor.view.nodeDOM(target) as HTMLElement | null)?.scrollIntoView({ block: "start", behavior: "smooth" });
 }
 
 boot().catch((err) => {

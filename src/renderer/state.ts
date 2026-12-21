@@ -8,6 +8,8 @@ export interface CurrentFile {
   path: string | null;
   name: string;
   format: SaveFormat;
+  /** Parts of the original file this app can't keep; the first save asks before replacing it. */
+  lost?: string[];
 }
 
 export const S = {
