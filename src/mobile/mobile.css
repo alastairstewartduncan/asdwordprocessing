@@ -30,30 +30,62 @@ body.mobile .title-btn svg { width: 19px; height: 19px; }
 body.mobile .title-btn[title="Comments"] { display: none; }
 body.mobile .user-badge { display: none; }
 
-/* ----- ribbon: tabs and buttons scroll sideways with a finger ----- */
-body.mobile .rb-tabs { height: 42px; overflow-x: auto; overflow-y: hidden; scrollbar-width: none; align-items: center; }
-body.mobile .rb-tabs::-webkit-scrollbar, body.mobile .rb-panel::-webkit-scrollbar { display: none; }
-body.mobile .rb-tab { height: 38px; padding: 8px 14px; flex: none; font-size: 14px; }
-body.mobile .rb-tab.file-tab { height: 32px; padding: 6px 16px; margin-bottom: 0; }
-body.mobile .rb-tab.active::after { left: 14px; right: 14px; }
-body.mobile .rb-collapse { display: none; }
-body.mobile .rb-body { height: 116px; }
-body.mobile .rb-panel { scrollbar-width: none; scroll-snap-type: x proximity; -webkit-overflow-scrolling: touch; }
-body.mobile .rb-group { scroll-snap-align: start; }
-body.mobile .rb-big { min-width: 58px; }
-body.mobile .rb-big .rb-label { font-size: 12px; }
-body.mobile .rb-small { height: 30px; }
-body.mobile .rb-tiny { height: 32px; min-width: 32px; }
-body.mobile .rb-arrow { width: 18px; height: 32px; }
-body.mobile .rb-row { height: 34px; }
-body.mobile .rb-input { height: 30px; font-size: 14px; }
-body.mobile .combo-arrow { width: 26px; }
-body.mobile .combo-item { padding: 10px 14px; font-size: 15px; }
-body.mobile .combo-list { max-height: 50vh; }
-body.mobile .rb-group-name { font-size: 11px; }
+/* ----- ribbon: on a phone it's a sheet that slides up from the bottom. The tabs wrap
+   into rows and each tab's groups stack down the sheet, so nothing scrolls sideways.
+   A quick formatting bar (built in boot.ts) sits above the keyboard. ----- */
+body.mobile .ribbon {
+  position: fixed; left: 0; right: 0; bottom: 0; z-index: 35; max-height: min(64dvh, 560px);
+  display: flex; flex-direction: column; border: 0; border-radius: 16px 16px 0 0;
+  box-shadow: 0 -8px 30px rgba(0,0,0,.25); padding-bottom: var(--safe-bottom);
+  transform: translateY(105%); transition: transform .22s ease; visibility: hidden;
+}
+body.mobile.sheet-open .ribbon { transform: none; visibility: visible; }
+body.mobile .rb-sheet-head { display: flex; align-items: center; justify-content: space-between; padding: 6px 8px 0 14px; flex: none; }
+body.mobile .rb-sheet-grip { width: 36px; height: 4px; border-radius: 2px; background: var(--border); position: absolute; left: 50%; top: 6px; transform: translateX(-50%); }
+body.mobile .rb-sheet-title { font-weight: 600; font-size: 15px; padding-top: 8px; }
+body.mobile .rb-tabs { height: auto; flex-wrap: wrap; gap: 5px; padding: 8px 12px 10px; align-items: center; flex: none; border-bottom: 1px solid var(--ribbon-border); }
+body.mobile .rb-tabs > .flex, body.mobile .rb-collapse { display: none; }
+body.mobile .rb-tab, body.mobile .rb-tab.file-tab { height: 32px; padding: 4px 11px; margin: 0; border-radius: 17px; font-size: 13.5px; border: 1px solid var(--border); background: var(--input); }
+body.mobile .rb-tab.file-tab { background: var(--brand); border-color: var(--brand); color: #fff; }
+body.mobile .rb-tab.active { background: var(--brand-light); border-color: var(--brand); }
+body.mobile .rb-tab.active::after { display: none; }
+body.mobile .rb-body, body.mobile.ribbon-collapsed .rb-body { display: block; height: auto; flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; border: 0; position: static; box-shadow: none; }
+body.mobile .rb-panel { height: auto; padding: 4px 12px 16px; overflow: visible; }
+body.mobile .rb-panel.active { display: flex; flex-direction: row; flex-wrap: wrap; align-items: flex-start; column-gap: 18px; }
+body.mobile .rb-group { border-right: 0; padding: 8px 0 8px; flex-direction: column; max-width: 100%; flex: 0 1 auto; }
+body.mobile .rb-group-name { order: -1; text-align: left; font-size: 11.5px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; padding: 0 0 6px; }
+body.mobile .rb-group-body, body.mobile .rb-stack, body.mobile .rb-row { flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px; height: auto; }
+body.mobile .rb-stack { display: contents; }
+body.mobile .rb-row { display: contents; }
+body.mobile .rb { min-height: 40px; }
+body.mobile .rb-big, body.mobile .rb-small { flex-direction: row; height: 40px; max-width: none; min-width: 0; width: auto; padding: 0 12px; gap: 8px; border: 1px solid var(--ribbon-border); background: var(--input); border-radius: 20px; }
+body.mobile .rb-big svg { width: 18px; height: 18px; }
+body.mobile .rb-big .rb-label, body.mobile .rb-small .rb-label { font-size: 13.5px; white-space: nowrap; }
+body.mobile .rb-tiny { height: 40px; min-width: 40px; border-radius: 8px; }
+body.mobile .rb-tiny svg { width: 19px; height: 19px; }
+body.mobile .rb-arrow { width: 22px; height: 40px; }
+body.mobile .rb-input { height: 40px; font-size: 15px; }
+body.mobile .font-family { width: 170px; }
+body.mobile .font-size { width: 60px; }
+body.mobile .combo-arrow { width: 32px; }
+body.mobile .combo-item { padding: 11px 14px; font-size: 15px; }
+body.mobile .combo-list { max-height: 45dvh; z-index: 310; }
+body.mobile .styles-gallery { grid-template-columns: repeat(auto-fill, minmax(96px, 1fr)); grid-auto-rows: 44px; height: auto; width: 100%; gap: 6px; }
+body.mobile .theme-strip { flex-wrap: wrap; gap: 6px; }
+body.mobile .merge-pos { width: 100%; }
 
-/* While the keyboard is up, keep only the tabs; tapping a tab shows its buttons again. */
-body.mobile.kb-open:not(.kb-ribbon) .rb-body { display: none; }
+/* The quick bar: the everyday formatting buttons, one tap away. */
+.quickbar { display: none; }
+body.mobile .quickbar { display: flex; align-items: center; justify-content: space-between; gap: 2px; padding: 4px 6px; flex: none; background: var(--ribbon); border-top: 1px solid var(--ribbon-border); }
+body.mobile .qb-btn { flex: 1; max-width: 48px; height: 42px; border: 0; background: transparent; border-radius: 10px; display: grid; place-items: center; color: var(--text); position: relative; }
+body.mobile .qb-btn.active { background: var(--pressed); }
+body.mobile .qb-btn:disabled { opacity: .4; }
+body.mobile .qb-btn svg { width: 21px; height: 21px; }
+body.mobile .qb-more { flex: none; max-width: none; padding: 0 12px; display: flex; gap: 6px; background: var(--brand); color: #fff; font-weight: 600; font-size: 13.5px; }
+body.mobile .qb-sep { width: 1px; height: 26px; background: var(--ribbon-border); flex: none; }
+body.mobile .qb-swatch { position: absolute; left: 13px; right: 13px; bottom: 7px; height: 4px; border-radius: 2px; background: #ffff00; }
+body.mobile .sheet-scrim { position: fixed; inset: 0; z-index: 34; background: rgba(0,0,0,.18); display: none; }
+body.mobile.sheet-open .sheet-scrim { display: block; }
 body.mobile.kb-open .statusbar { display: none; }
 
 /* ----- the document ----- */

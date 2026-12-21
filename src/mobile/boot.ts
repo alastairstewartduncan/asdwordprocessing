@@ -19,7 +19,7 @@ const ready = new Promise<void>((resolve) => {
 });
 
 ready.then(async () => {
-  const [{ h, icon, toast }, ops, { S }, commands, ai, panes, backstage] = await Promise.all([
+  const [{ h, icon, toast, popupMenu }, ops, { S }, commands, ai, panes, backstage, ribbon] = await Promise.all([
     import("../renderer/ui/dom"),
     import("../renderer/docops"),
     import("../renderer/state"),
@@ -27,6 +27,7 @@ ready.then(async () => {
     import("../renderer/panels/ai"),
     import("../renderer/panels/panes"),
     import("../renderer/ui/backstage"),
+    import("../renderer/ui/ribbon"),
   ]);
 
   // ----- Share button in the title bar -----
@@ -73,26 +74,85 @@ ready.then(async () => {
   }, { passive: false });
   canvas.addEventListener("touchend", () => (pinch = null));
 
-  // ----- Keyboard: hide the ribbon's buttons while typing, tap a tab to bring them back -----
+  // ----- Ribbon as a bottom sheet, with a quick formatting bar above the keyboard -----
+  const body = document.body.classList;
+  const ribbonEl = document.getElementById("ribbon")!;
+  const sheetTitle = h("div", { class: "rb-sheet-title" });
+  const setTitle = () => {
+    const active = ribbonEl.querySelector<HTMLElement>(".rb-tab.active");
+    sheetTitle.textContent = active?.textContent ?? "";
+  };
+  const openSheet = (tab?: string) => {
+    if (tab) ribbon.selectTab(tab);
+    setTitle();
+    body.add("sheet-open");
+  };
+  const closeSheet = () => body.remove("sheet-open");
+  ribbonEl.prepend(h("div", { class: "rb-sheet-head" },
+    h("span", { class: "rb-sheet-grip" }),
+    sheetTitle,
+    h("button", { class: "icon-btn", title: "Close", onclick: closeSheet }, icon("X", 18))));
+  const scrim = h("div", { class: "sheet-scrim", onclick: closeSheet });
+  document.getElementById("app")!.append(scrim);
+  ribbonEl.addEventListener("click", (e) => {
+    const t = e.target as HTMLElement;
+    if (t.closest(".rb-tab")) {
+      if (t.closest(".file-tab")) closeSheet();
+      else setTitle();
+      return;
+    }
+    // One-off commands close the sheet; formatting toggles and drop-downs keep it open.
+    const btn = t.closest<HTMLElement>("button");
+    if (!btn || btn.closest(".rb-sheet-head")) return;
+    if (btn.matches(".rb-tiny, .rb-arrow, .combo-arrow, .rb-drop, .rb-drop-tiny, .style-tile, .theme-mini") || btn.closest(".rb-split")) return;
+    setTimeout(closeSheet, 120);
+  });
+
+  const qb = (id: string) => {
+    const c = commands.COMMANDS.get(id)!;
+    return h("button", { class: "qb-btn", "data-cmd": id, title: c.label, "aria-label": c.label, onclick: () => commands.run(id) }, icon(c.icon ?? "Square", 21));
+  };
+  const highlight = h("button", { class: "qb-btn", title: "Highlight", "aria-label": "Highlight", onclick: () => {
+    const ch = S.editor.chain().focus();
+    (S.editor.isActive("highlight") ? ch.unsetHighlight() : ch.setHighlight({ color: "#ffff00" })).run();
+  } }, icon("Highlighter", 21), h("span", { class: "qb-swatch" }));
+  const ALIGN = [["para.left", "AlignLeft"], ["para.center", "AlignCenter"], ["para.right", "AlignRight"], ["para.justify", "AlignJustify"]] as const;
+  const alignIcon = h("span", {}, icon("AlignLeft", 21));
+  const align: HTMLButtonElement = h("button", { class: "qb-btn", title: "Alignment", "aria-label": "Alignment", onclick: () =>
+    popupMenu(align, ALIGN.map(([id, ico]) => ({ label: commands.COMMANDS.get(id)!.label, icon: ico, checked: !!commands.COMMANDS.get(id)!.active?.(), run: () => commands.run(id) }))) }, alignIcon);
+  const quickbar = h("div", { class: "quickbar", id: "quickbar" },
+    qb("fmt.bold"), qb("fmt.italic"), qb("fmt.underline"), highlight,
+    h("span", { class: "qb-sep" }),
+    qb("para.bullets"), qb("para.numbers"), align,
+    h("button", { class: "qb-btn qb-more", title: "All tools", onclick: () => (body.contains("sheet-open") ? closeSheet() : openSheet()) }, icon("LayoutGrid", 18), "Tools"));
+  // Keep the keyboard and the selection when the bar is tapped.
+  quickbar.addEventListener("mousedown", (e) => e.preventDefault());
+  document.querySelector(".statusbar")!.before(quickbar);
+  const refreshQuickbar = () => {
+    highlight.classList.toggle("active", S.editor.isActive("highlight"));
+    const a = ALIGN.find(([id]) => commands.COMMANDS.get(id)!.active?.())?.[1] ?? "AlignLeft";
+    if (alignIcon.dataset.icon !== a) {
+      alignIcon.dataset.icon = a;
+      alignIcon.replaceChildren(icon(a, 21));
+    }
+  };
+  S.editor.on("selectionUpdate", refreshQuickbar);
+  S.editor.on("transaction", refreshQuickbar);
+  S.refresh();
+
+  // ----- Keyboard: the status bar steps aside while typing -----
   const vv = window.visualViewport;
   let fullHeight = window.innerHeight;
   const onResize = () => {
     const hgt = vv?.height ?? window.innerHeight;
     if (hgt > fullHeight) fullHeight = hgt;
-    const kb = fullHeight - hgt > 150;
-    document.body.classList.toggle("kb-open", kb);
-    if (!kb) document.body.classList.remove("kb-ribbon");
+    document.body.classList.toggle("kb-open", fullHeight - hgt > 150);
   };
   vv?.addEventListener("resize", onResize);
   addEventListener("orientationchange", () => setTimeout(() => {
     fullHeight = vv?.height ?? window.innerHeight;
     onResize();
   }, 400));
-  document.querySelector(".rb-tabs")?.addEventListener("click", (e) => {
-    if (document.body.classList.contains("kb-open") && (e.target as HTMLElement).closest(".rb-tab:not(.file-tab)")) {
-      document.body.classList.add("kb-ribbon");
-    }
-  });
 
   // ----- Back button closes whatever is open, then leaves the app -----
   await Native.addListener("backButton", () => {
@@ -101,11 +161,11 @@ ready.then(async () => {
     const overlay = document.querySelector(".overlay");
     if (popup) popup.remove();
     else if (overlay) document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+    else if (b.contains("sheet-open")) b.remove("sheet-open");
     else if (b.contains("show-backstage")) backstage.closeBackstage();
     else if (b.contains("show-ai")) ai.toggleAiPane(false);
     else if (b.contains("show-comments")) panes.toggleCommentsPane(false);
     else if (b.contains("show-nav")) panes.toggleNavPane(false);
-    else if (b.contains("kb-ribbon")) b.remove("kb-ribbon");
     else if (S.focusMode) commands.toggleFocus(false);
     else void Native.minimize();
   });
