@@ -2,7 +2,7 @@
 import { S } from "../state";
 import { COMMANDS, FONT_SIZES, currentFontSize, run } from "../commands";
 import { h, icon, popupMenu } from "./dom";
-import { themeById } from "../doc/model";
+import { blockStyle, themeOf, type StyleKey } from "../doc/model";
 import { firstFont } from "../io/style-utils";
 import { MARGIN_PRESETS } from "../dialogs";
 
@@ -242,6 +242,21 @@ function colorSplit(kind: "text" | "highlight"): HTMLElement {
   return h("div", { class: "rb-split" }, main, arrow);
 }
 
+const SHADES = ["#f2f2f2", "#d9d9d9", "#dbe7f6", "#b4cdec", "#1f5aa6", "#e2f0d9", "#c5e0b3", "#fff2cc", "#ffe599", "#fbe4d5", "#f7caac", "#e4dcf5"];
+
+function shadingButton(): HTMLElement {
+  return dropButton("Shading", "PaintBucket", (a) => {
+    const set = (c: string | null) => S.editor.chain().focus().setCellAttribute("background", c).run();
+    const close = () => document.querySelectorAll(".popup").forEach((p) => p.remove());
+    popupMenu(a, [
+      h("div", { class: "swatches" }, ...SHADES.map((c) => h("button", { class: "swatch", style: `background:${c}`, title: c, onclick: () => { close(); set(c); } }))),
+      "sep",
+      { label: "No colour", icon: "Ban", run: () => set(null) },
+      h("label", { class: "popup-item" }, icon("Palette", 16), h("span", { class: "popup-label" }, "More colours…"), h("input", { type: "color", value: "#dbe7f6", onchange: (e: Event) => { close(); set((e.target as HTMLInputElement).value); } })),
+    ], { className: "wide" });
+  });
+}
+
 function lineSpacingButton(): HTMLElement {
   const btn: HTMLButtonElement = h("button", { class: "rb rb-tiny rb-drop-tiny", title: "Line spacing", onclick: () =>
     popupMenu(btn, [
@@ -249,6 +264,8 @@ function lineSpacingButton(): HTMLElement {
       { label: "1.15", run: () => run("para.spacing.115") },
       { label: "1.5", run: () => run("para.spacing.15") },
       { label: "2.0", run: () => run("para.spacing.2") },
+      "sep",
+      { label: "Paragraph settings…", icon: "Pilcrow", run: () => run("para.dialog") },
     ]) }, icon("ArrowUpDown", 16), icon("ChevronDown", 10));
   return btn;
 }
@@ -261,9 +278,10 @@ function stylesGallery(): HTMLElement {
     { id: "style.h1", label: "Heading 1", css: "font-size:15px;font-weight:600;color:var(--hcolor)" },
     { id: "style.h2", label: "Heading 2", css: "font-size:13.5px;font-weight:600;color:var(--hcolor)" },
     { id: "style.h3", label: "Heading 3", css: "font-size:12.5px;font-weight:600;color:var(--hcolor)" },
-    { id: "style.h4", label: "Heading 4", css: "font-size:12px;font-weight:600;font-style:italic;color:var(--hcolor)" },
+    { id: "style.title", label: "Title", css: "font-size:17px;color:var(--hcolor)" },
+    { id: "style.subtitle", label: "Subtitle", css: "font-size:13px;color:#777" },
     { id: "para.quote", label: "Quote", css: "font-style:italic;color:#555" },
-    { id: "style.code", label: "Code", css: "font-family:Consolas,monospace;font-size:11px" },
+    { id: "style.h4", label: "Heading 4", css: "font-size:12px;font-weight:600;color:var(--hcolor)" },
   ];
   return h("div", { class: "styles-gallery", id: "styles-gallery" },
     ...styles.map((s) => h("button", { class: "style-tile", "data-cmd": s.id, onclick: () => run(s.id), title: COMMANDS.get(s.id)?.shortcut ? `${s.label} (${COMMANDS.get(s.id)!.shortcut})` : s.label },
@@ -308,7 +326,7 @@ export const TABS: Tab[] = [
     build: () => [
       group("Pages", cmdButton("ins.pageBreak", "big", "Page Break")),
       group("Tables", dropButton("Table", "Table", (a) => run("ins.table", a))),
-      group("Illustrations", cmdButton("ins.image", "big", "Pictures")),
+      group("Illustrations", cmdButton("ins.image", "big", "Pictures"), cmdButton("ins.altText", "big", "Alt Text")),
       group("Links", cmdButton("ins.link", "big", "Link")),
       group("Comments", cmdButton("rev.comment", "big", "Comment")),
       group("Header & Footer", cmdButton("ins.headerFooter", "big", "Header & Footer"), cmdButton("ins.pageNumbers", "big", "Page Number")),
@@ -341,7 +359,7 @@ export const TABS: Tab[] = [
         dropButton("Columns", "Columns2", (a) => popupMenu(a, [1, 2, 3].map((n) => ({ label: ["One", "Two", "Three"][n - 1], icon: COMMANDS.get(`layout.cols${n}`)!.icon, run: () => run(`layout.cols${n}`), checked: S.doc.columns === n })))),
         cmdButton("ins.pageBreak", "big", "Breaks"),
         cmdButton("layout.setup", "big", "Page Setup")),
-      group("Paragraph", stack(cmdButton("para.indent"), cmdButton("para.outdent"), lineSpacingButton())),
+      group("Paragraph", stack(cmdButton("para.indent"), cmdButton("para.outdent"), lineSpacingButton()), cmdButton("para.dialog", "big", "Paragraph"), cmdButton("para.breakBefore", "big", "New Page Before")),
     ],
   },
   {
@@ -349,6 +367,7 @@ export const TABS: Tab[] = [
     label: "References",
     build: () => [
       group("Table of Contents", cmdButton("ins.toc", "big", "Table of Contents"), cmdButton("ins.tocUpdate", "big", "Update Table")),
+      group("Footnotes", cmdButton("ins.footnote", "big", "Insert Footnote"), cmdButton("ins.footnoteEdit", "big", "Edit Footnote")),
     ],
   },
   {
@@ -392,7 +411,7 @@ export const TABS: Tab[] = [
         stack(cmdButton("ai.shorter", "small", "Shorter"), cmdButton("ai.longer", "small", "Longer"), cmdButton("ai.continue", "small", "Continue"))),
       group("Tone", stack(cmdButton("ai.formal", "small", "Formal"), cmdButton("ai.friendly", "small", "Friendly"))),
       group("Create", cmdButton("ai.summarise", "big", "Summarise"), cmdButton("ai.bullets-letter", "big", "Notes → Letter")),
-      group("Proofing", cmdButton("rev.grammar", "big", "Grammar Check"), cmdButton("rev.thesaurus", "big", "Thesaurus")),
+      group("Proofing", cmdButton("ai.check", "big", "Grammar Check"), cmdButton("rev.thesaurus", "big", "Thesaurus")),
       group("Settings", cmdButton("ai.settings", "big", "AI Settings")),
     ],
   },
@@ -404,7 +423,7 @@ export const TABS: Tab[] = [
       group("Rows & Columns", stack(cmdButton("tbl.rowAbove"), cmdButton("tbl.rowBelow")), stack(cmdButton("tbl.colLeft"), cmdButton("tbl.colRight"))),
       group("Delete", stack(cmdButton("tbl.delRow"), cmdButton("tbl.delCol"), cmdButton("tbl.delete"))),
       group("Merge", cmdButton("tbl.merge", "big"), cmdButton("tbl.split", "big")),
-      group("Style", cmdButton("tbl.header", "big", "Header Row")),
+      group("Style", cmdButton("tbl.header", "big", "Header Row"), cmdButton("tbl.borders", "big", "Borders"), shadingButton()),
     ],
   },
 ];
@@ -413,7 +432,7 @@ function themeStrip(): HTMLElement {
   const strip = h("div", { class: "theme-strip", id: "theme-strip" });
   import("../doc/model").then(({ THEMES }) => {
     for (const t of THEMES) {
-      strip.append(h("button", { class: "theme-mini", "data-theme": t.id, title: t.name, onclick: () => { S.doc.theme = t.id; import("../docops").then((m) => m.markDirty()); } },
+      strip.append(h("button", { class: "theme-mini", "data-theme": t.id, title: t.name, onclick: () => { S.doc.theme = t.id; delete S.doc.custom; import("../docops").then((m) => m.markDirty()); } },
         h("span", { style: `font-family:'${t.headingFont}';color:${t.headingColor};font-weight:600` }, "Title"),
         h("span", { style: `font-family:'${t.bodyFont}'` }, t.name)));
     }
@@ -472,13 +491,14 @@ export function updateRibbon() {
   // Font boxes
   const fam = document.getElementById("font-family") as HTMLInputElement | null;
   if (fam && document.activeElement !== fam) {
-    const theme = themeById(S.doc.theme);
+    const theme = themeOf(S.doc);
+    const key = (ed.isActive("heading") ? `h${ed.getAttributes("heading").level}` : ed.getAttributes("paragraph").styleName) as StyleKey | null;
     const f = firstFont(ed.getAttributes("textStyle").fontFamily);
-    fam.value = f ?? (ed.isActive("heading") ? theme.headingFont : theme.bodyFont);
+    fam.value = f ?? (key ? blockStyle(theme, key).font : theme.bodyFont);
   }
   const size = document.getElementById("font-size") as HTMLInputElement | null;
   if (size && document.activeElement !== size) size.value = String(Math.round(currentFontSize() * 2) / 2);
-  document.querySelectorAll<HTMLElement>(".theme-mini").forEach((b) => b.classList.toggle("active", b.dataset.theme === S.doc.theme));
+  document.querySelectorAll<HTMLElement>(".theme-mini").forEach((b) => b.classList.toggle("active", !S.doc.custom && b.dataset.theme === S.doc.theme));
   const mp = document.getElementById("merge-pos");
   if (mp) mp.textContent = S.merge ? (S.mergePreview >= 0 ? `Record ${S.mergePreview + 1} of ${S.merge.records.length}` : `${S.merge.records.length} recipients`) : "";
 }

@@ -113,7 +113,11 @@ export async function importOdt(buf: ArrayBuffer): Promise<ImportResult> {
         case "line-break": return "<br>";
         case "tab": return "\t";
         case "s": return " ".repeat(Math.max(1, parseInt(el.getAttributeNS(TEXT, "c") ?? "1", 10)));
-        case "note": case "bookmark": case "bookmark-start": case "bookmark-end": case "soft-page-break": return "";
+        case "note": {
+          const body = el.getElementsByTagNameNS(TEXT, "note-body")[0];
+          return body ? `<sup data-footnote="${esc((body.textContent ?? "").trim())}"></sup>` : "";
+        }
+        case "bookmark": case "bookmark-start": case "bookmark-end": case "soft-page-break": return "";
         default: return kids();
       }
     }

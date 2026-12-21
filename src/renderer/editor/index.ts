@@ -9,6 +9,7 @@ import Subscript from "@tiptap/extension-subscript";
 import Superscript from "@tiptap/extension-superscript";
 import { CharacterCount, Placeholder } from "@tiptap/extensions";
 import { Comment, Deletion, Insertion, PageBreak, TableOfContents, TrackChanges } from "./extensions";
+import { Caps, Footnote, ParagraphFormatting } from "./format";
 import { Search } from "./search";
 
 export interface EditorOptions {
@@ -45,6 +46,9 @@ export function createEditor(opts: EditorOptions): Editor {
       Insertion,
       Deletion,
       TrackChanges.configure({ getAuthor: opts.getAuthor }),
+      ParagraphFormatting,
+      Caps,
+      Footnote,
       Search,
     ],
     content: "<p></p>",

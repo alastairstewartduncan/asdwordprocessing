@@ -4,9 +4,13 @@ import { trackKey } from "./editor/extensions";
 import * as ops from "./docops";
 import * as dlg from "./dialogs";
 import * as ai from "./panels/ai";
+import * as proof from "./panels/proof";
 import * as panes from "./panels/panes";
 import { prompt, toast } from "./ui/dom";
 import { toPoints } from "./io/style-utils";
+import { INDENT_STEP } from "./editor/format";
+import { headingsWithPages } from "./layout";
+import { blockStyle, themeOf, type StyleKey } from "./doc/model";
 
 export interface Command {
   id: string;
@@ -30,8 +34,9 @@ export function currentFontSize(): number {
   const pt = toPoints(e().getAttributes("textStyle").fontSize);
   if (pt) return pt;
   const h = e().getAttributes("heading").level as number | undefined;
-  if (e().isActive("heading") && h) return [0, 20, 16, 14, 12, 11, 11][h];
-  return (document.querySelector(".doc-content") ? parseFloat(getComputedStyle(document.querySelector(".doc-content")!).fontSize) * 0.75 : 11);
+  const theme = themeOf(S.doc);
+  const key = (e().isActive("heading") && h ? `h${h}` : e().getAttributes("paragraph").styleName) as StyleKey | null;
+  return key ? blockStyle(theme, key).size : theme.bodySize;
 }
 
 function stepFont(dir: 1 | -1) {
@@ -84,12 +89,22 @@ async function insertImage() {
 }
 
 function lineSpacing(v: string) {
-  // Line height is stored on text; select the whole paragraph(s) to apply.
-  const { from, to } = e().state.selection;
-  const $from = e().state.doc.resolve(from);
-  const $to = e().state.doc.resolve(to);
-  chain().setTextSelection({ from: $from.start(), to: $to.end() }).setLineHeight(v).setTextSelection({ from, to }).run();
+  chain().setParagraphFormat({ lineSpacing: v }).run();
 }
+
+/** Lists change level; other paragraphs move by half an inch, as in Word. */
+function indent(dir: 1 | -1) {
+  if (e().isActive("listItem")) (dir > 0 ? chain().sinkListItem("listItem") : chain().liftListItem("listItem")).run();
+  else chain().changeIndent(dir * INDENT_STEP).run();
+}
+
+function align(v: "left" | "center" | "right" | "justify") {
+  if (e().isActive("image")) chain().setImageAlign(v === "justify" ? "left" : v).run();
+  else chain().setTextAlign(v).run();
+}
+const aligned = (v: string) => (e().isActive("image") ? (e().getAttributes("image").align ?? "left") === v : e().isActive({ textAlign: v }));
+
+const namedStyle = (name: "title" | "subtitle" | null) => chain().setParagraph().setParagraphFormat({ styleName: name }).run();
 
 const trackOn = () => trackKey.getState(e().state)?.on ?? false;
 
@@ -183,21 +198,25 @@ const C: Command[] = [
   // Paragraph
   { id: "para.bullets", label: "Bullets", icon: "List", group: "Paragraph", run: () => chain().toggleBulletList().run(), active: () => e().isActive("bulletList") },
   { id: "para.numbers", label: "Numbering", icon: "ListOrdered", group: "Paragraph", run: () => chain().toggleOrderedList().run(), active: () => e().isActive("orderedList") },
-  { id: "para.indent", label: "Increase indent", icon: "IndentIncrease", group: "Paragraph", run: () => chain().sinkListItem("listItem").run() },
-  { id: "para.outdent", label: "Decrease indent", icon: "IndentDecrease", group: "Paragraph", run: () => chain().liftListItem("listItem").run() },
-  { id: "para.left", label: "Align left", icon: "AlignLeft", group: "Paragraph", shortcut: "Ctrl+L", run: () => chain().setTextAlign("left").run(), active: () => e().isActive({ textAlign: "left" }) },
-  { id: "para.center", label: "Centre", icon: "AlignCenter", group: "Paragraph", shortcut: "Ctrl+E", run: () => chain().setTextAlign("center").run(), active: () => e().isActive({ textAlign: "center" }) },
-  { id: "para.right", label: "Align right", icon: "AlignRight", group: "Paragraph", shortcut: "Ctrl+R", run: () => chain().setTextAlign("right").run(), active: () => e().isActive({ textAlign: "right" }) },
-  { id: "para.justify", label: "Justify", icon: "AlignJustify", group: "Paragraph", shortcut: "Ctrl+J", run: () => chain().setTextAlign("justify").run(), active: () => e().isActive({ textAlign: "justify" }) },
+  { id: "para.indent", label: "Increase indent", icon: "IndentIncrease", group: "Paragraph", run: () => indent(1) },
+  { id: "para.outdent", label: "Decrease indent", icon: "IndentDecrease", group: "Paragraph", run: () => indent(-1) },
+  { id: "para.left", label: "Align left", icon: "AlignLeft", group: "Paragraph", shortcut: "Ctrl+L", run: () => align("left"), active: () => aligned("left") },
+  { id: "para.center", label: "Centre", icon: "AlignCenter", group: "Paragraph", shortcut: "Ctrl+E", run: () => align("center"), active: () => aligned("center") },
+  { id: "para.right", label: "Align right", icon: "AlignRight", group: "Paragraph", shortcut: "Ctrl+R", run: () => align("right"), active: () => aligned("right") },
+  { id: "para.justify", label: "Justify", icon: "AlignJustify", group: "Paragraph", shortcut: "Ctrl+J", run: () => align("justify"), active: () => aligned("justify") },
   { id: "para.marks", label: "Show/hide ¶", icon: "Pilcrow", group: "Paragraph", run: () => { S.showFormatting = !S.showFormatting; document.body.classList.toggle("show-marks", S.showFormatting); S.refresh(); }, active: () => S.showFormatting },
   { id: "para.spacing.1", label: "Line spacing 1.0", group: "Paragraph", run: () => lineSpacing("1"), hidden: true },
   { id: "para.spacing.115", label: "Line spacing 1.15", group: "Paragraph", run: () => lineSpacing("1.15"), hidden: true },
   { id: "para.spacing.15", label: "Line spacing 1.5", group: "Paragraph", run: () => lineSpacing("1.5"), hidden: true },
   { id: "para.spacing.2", label: "Line spacing 2.0", group: "Paragraph", run: () => lineSpacing("2"), hidden: true },
+  { id: "para.dialog", label: "Paragraph settings…", icon: "Pilcrow", group: "Paragraph", run: () => dlg.showParagraph() },
+  { id: "para.breakBefore", label: "Start on a new page", icon: "SeparatorHorizontal", group: "Paragraph", run: () => chain().setParagraphFormat({ pageBreakBefore: !e().getAttributes(e().isActive("heading") ? "heading" : "paragraph").pageBreakBefore }).run(), active: () => !!e().getAttributes(e().isActive("heading") ? "heading" : "paragraph").pageBreakBefore },
   { id: "para.quote", label: "Quote", icon: "Quote", group: "Styles", run: () => chain().toggleBlockquote().run(), active: () => e().isActive("blockquote") },
 
   // Styles
-  { id: "style.normal", label: "Normal", group: "Styles", shortcut: "Ctrl+Shift+N", run: () => chain().setParagraph().run(), active: () => e().isActive("paragraph") && !e().isActive("blockquote") },
+  { id: "style.normal", label: "Normal", group: "Styles", shortcut: "Ctrl+Shift+N", run: () => namedStyle(null), active: () => e().isActive("paragraph") && !e().isActive("blockquote") && !e().getAttributes("paragraph").styleName },
+  { id: "style.title", label: "Title", group: "Styles", run: () => namedStyle("title"), active: () => e().isActive("paragraph", { styleName: "title" }) },
+  { id: "style.subtitle", label: "Subtitle", group: "Styles", run: () => namedStyle("subtitle"), active: () => e().isActive("paragraph", { styleName: "subtitle" }) },
   ...[1, 2, 3, 4].map((l) => ({
     id: `style.h${l}`, label: `Heading ${l}`, group: "Styles", shortcut: l <= 3 ? `Ctrl+Alt+${l}` : undefined,
     run: () => chain().toggleHeading({ level: l as 1 | 2 | 3 | 4 }).run(), active: () => e().isActive("heading", { level: l }),
@@ -214,11 +233,16 @@ const C: Command[] = [
   { id: "ins.date", label: "Date & time", icon: "CalendarDays", group: "Insert", shortcut: "Alt+Shift+D", run: () => chain().insertContent(new Date().toLocaleDateString("en-GB", { day: "numeric", month: "long", year: "numeric" })).run() },
   { id: "ins.symbol", label: "Symbol", icon: "Omega", group: "Insert", run: (a) => (a ? dlg.symbolMenu(a) : undefined) },
   { id: "ins.headerFooter", label: "Header & footer…", icon: "PanelTop", group: "Insert", run: () => dlg.showHeaderFooter() },
-  { id: "ins.pageNumbers", label: "Page numbers", icon: "Hash", group: "Insert", run: () => { S.doc.pageNumbers = !S.doc.pageNumbers; ops.markDirty(); toast(S.doc.pageNumbers ? "Page numbers on (shown in print, PDF and Word)" : "Page numbers off"); }, active: () => S.doc.pageNumbers },
-  { id: "ins.toc", label: "Table of contents", icon: "ListTree", group: "References", run: () => chain().insertTableOfContents().run() },
-  { id: "ins.tocUpdate", label: "Update table of contents", icon: "RefreshCw", group: "References", run: () => { if (!e().commands.refreshTableOfContents()) toast("There's no table of contents yet."); } },
+  { id: "ins.pageNumbers", label: "Page numbers", icon: "Hash", group: "Insert", run: () => { S.doc.pageNumbers = !S.doc.pageNumbers; ops.markDirty(); toast(S.doc.pageNumbers ? "Page numbers on" : "Page numbers off"); }, active: () => S.doc.pageNumbers },
+  { id: "ins.toc", label: "Table of contents", icon: "ListTree", group: "References", run: () => chain().insertTableOfContents(headingsWithPages()).run() },
+  { id: "ins.tocUpdate", label: "Update table of contents", icon: "RefreshCw", group: "References", run: () => { if (!e().commands.refreshTableOfContents(headingsWithPages())) toast("There's no table of contents yet."); } },
+
+  { id: "ins.footnote", label: "Insert footnote", icon: "Asterisk", group: "References", shortcut: "Ctrl+Alt+F", run: () => proof.newFootnote() },
+  { id: "ins.footnoteEdit", label: "Edit footnote", icon: "PenLine", group: "References", run: (a) => proof.editFootnote(a) },
+  { id: "ins.altText", label: "Alt text (describe picture)…", icon: "Captions", group: "Insert", run: () => proof.editAltText(), enabled: () => e().isActive("image") },
 
   // Table tools
+  { id: "tbl.borders", label: "Table borders", icon: "Grid2x2", group: "Table", run: () => chain().updateAttributes("table", { borders: e().getAttributes("table").borders === false }).run(), active: () => e().isActive("table") && e().getAttributes("table").borders !== false, enabled: () => e().isActive("table") },
   { id: "tbl.rowAbove", label: "Insert row above", icon: "ArrowUpToLine", group: "Table", run: () => chain().addRowBefore().run(), enabled: () => e().can().addRowBefore() },
   { id: "tbl.rowBelow", label: "Insert row below", icon: "ArrowDownToLine", group: "Table", run: () => chain().addRowAfter().run(), enabled: () => e().can().addRowAfter() },
   { id: "tbl.colLeft", label: "Insert column left", icon: "ArrowLeftToLine", group: "Table", run: () => chain().addColumnBefore().run(), enabled: () => e().can().addColumnBefore() },
@@ -251,7 +275,8 @@ const C: Command[] = [
   { id: "mail.template", label: "Start mail merge letter", icon: "Mail", group: "Mailings", run: () => import("./features/templates").then((m) => ops.newDocument(m.TEMPLATES.find((t) => t.id === "merge-letter"))) },
 
   // Review
-  { id: "rev.grammar", label: "Spelling & grammar check (AI)", icon: "SpellCheck", group: "Review", shortcut: "F7", run: () => ai.grammarCheck() },
+  { id: "rev.grammar", label: "Editor: check writing", icon: "SpellCheck", group: "Review", shortcut: "F7", run: () => proof.openProofing() },
+  { id: "ai.check", label: "AI: Check grammar & style", icon: "SpellCheck", group: "AI", run: () => ai.grammarCheck() },
   { id: "rev.thesaurus", label: "Thesaurus", icon: "BookA", group: "Review", shortcut: "Shift+F7", run: (a) => ai.thesaurus(a) },
   { id: "rev.wordCount", label: "Word count & readability", icon: "Gauge", group: "Review", run: () => dlg.showWordCount() },
   { id: "rev.comment", label: "New comment", icon: "MessageSquarePlus", group: "Review", shortcut: "Ctrl+Alt+M", run: () => panes.newComment() },
@@ -310,7 +335,7 @@ const KEYMAP: Record<string, string> = {
   "ctrl+shift+>": "fmt.grow", "ctrl+shift+<": "fmt.shrink", "ctrl+]": "fmt.grow", "ctrl+[": "fmt.shrink",
   "ctrl+=": "fmt.sub", "ctrl+shift++": "fmt.sup",
   "ctrl+alt+1": "style.h1", "ctrl+alt+2": "style.h2", "ctrl+alt+3": "style.h3", "ctrl+shift+n": "style.normal",
-  "ctrl+alt+m": "rev.comment", "ctrl+shift+e": "rev.track", "f7": "rev.grammar", "shift+f7": "rev.thesaurus",
+  "ctrl+alt+m": "rev.comment", "ctrl+alt+f": "ins.footnote", "ctrl+shift+e": "rev.track", "f7": "rev.grammar", "shift+f7": "rev.thesaurus",
   "ctrl+shift+a": "ai.pane", "ctrl+shift+p": "view.palette", "ctrl+shift+f": "view.focus", "f11": "view.fullscreen",
   "ctrl+0": "view.zoom100", "ctrl+-": "view.zoomOut", "ctrl+shift+=": "view.zoomIn", "alt+shift+d": "ins.date",
   "ctrl+shift+c": "rev.wordCount",

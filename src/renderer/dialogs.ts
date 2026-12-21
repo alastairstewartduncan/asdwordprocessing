@@ -4,6 +4,7 @@ import type { PageSetup } from "../shared/types";
 import { PROVIDERS, providerById, type ModelInfo } from "../shared/providers";
 import { S } from "./state";
 import { THEMES, themeById } from "./doc/model";
+import type { ParagraphFormat } from "./editor/format";
 import { h, icon, openDialog, popupMenu, toast, alertBox } from "./ui/dom";
 import { markDirty, serialise } from "./docops";
 import { fillMergeFields, parseCsv, readability, rowsToMergeData } from "./features/text-tools";
@@ -65,19 +66,71 @@ export function showPageSetup() {
   );
 }
 
+// ---------- Paragraph ----------
+
+export function showParagraph() {
+  const ed = S.editor;
+  const a = { ...ed.getAttributes("paragraph"), ...ed.getAttributes("heading") } as Partial<ParagraphFormat> & { textAlign?: string };
+  const cm = (pt: number | null | undefined) => (pt ? String(Math.round((pt / 28.3465) * 100) / 100) : "0");
+  const toPt = (v: string) => Math.round((parseFloat(v) || 0) * 28.3465 * 100) / 100 || null;
+  const box = (value: string, step: string, placeholder = "") => h("input", { class: "input num", type: "number", step, value, placeholder });
+  const pick = (value: string, options: [string, string][]) => h("select", { class: "input" }, ...options.map(([v, l]) => h("option", { value: v, selected: v === value }, l)));
+  const alignSel = pick(a.textAlign ?? "left", [["left", "Left"], ["center", "Centred"], ["right", "Right"], ["justify", "Justified"]]);
+  const left = box(cm(a.indentLeft), "0.1"), right = box(cm(a.indentRight), "0.1");
+  const f = a.firstLine ?? 0;
+  const special = pick(f > 0 ? "first" : f < 0 ? "hang" : "", [["", "(none)"], ["first", "First line"], ["hang", "Hanging"]]);
+  const by = box(cm(Math.abs(f)), "0.1");
+  special.addEventListener("change", () => { if (special.value && !+by.value) by.value = "1.27"; });
+  const before = box(a.spaceBefore == null ? "" : String(a.spaceBefore), "1", "Style"), after = box(a.spaceAfter == null ? "" : String(a.spaceAfter), "1", "Style");
+  const ls = String(a.lineSpacing ?? "");
+  const line = pick(ls, [["", "As the style"], ["1", "Single"], ["1.15", "1.15"], ["1.5", "1.5 lines"], ["2", "Double"], ["3", "Triple"], ...(ls && !["1", "1.15", "1.5", "2", "3"].includes(ls) ? [[ls, ls] as [string, string]] : [])]);
+  const brk = h("input", { type: "checkbox", checked: !!a.pageBreakBefore });
+  const field = (label: string, el: HTMLElement) => h("label", { class: "field" }, h("span", {}, label), el);
+  openDialog("Paragraph", [
+    h("div", { class: "grid2" }, field("Alignment", alignSel), field("Line spacing", line)),
+    h("div", { class: "pane-sub" }, "Indentation (cm)"),
+    h("div", { class: "grid2" }, field("Left", left), field("Right", right), field("Special", special), field("By", by)),
+    h("div", { class: "pane-sub" }, "Spacing (points)"),
+    h("div", { class: "grid2" }, field("Before", before), field("After", after)),
+    h("label", { class: "check" }, brk, " Start on a new page"),
+  ], [{ label: "Cancel", value: "cancel" }, { label: "OK", value: "ok", primary: true }], {
+    width: 420,
+    onButton: (v) => {
+      if (v !== "ok") return true;
+      const amount = toPt(by.value);
+      const pts = (x: string) => (x.trim() === "" ? null : Math.max(0, +x));
+      ed.chain().focus().setTextAlign(alignSel.value).setParagraphFormat({
+        indentLeft: toPt(left.value), indentRight: toPt(right.value),
+        firstLine: !special.value || !amount ? null : special.value === "hang" ? -amount : amount,
+        spaceBefore: pts(before.value), spaceAfter: pts(after.value), lineSpacing: line.value || null, pageBreakBefore: brk.checked,
+      }).run();
+      return true;
+    },
+  });
+}
+
 // ---------- Header & footer ----------
 
 export function showHeaderFooter() {
   const header = h("input", { class: "input", value: S.doc.header, placeholder: "e.g. Company name — Confidential" });
   const footer = h("input", { class: "input", value: S.doc.footer, placeholder: "e.g. Page {PAGE} of {PAGES}" });
   const pn = h("input", { type: "checkbox", checked: S.doc.pageNumbers });
+  const diff = h("input", { type: "checkbox", checked: !!S.doc.differentFirst });
+  const h1 = h("input", { class: "input", value: S.doc.firstHeader ?? "", placeholder: "Empty" });
+  const f1 = h("input", { class: "input", value: S.doc.firstFooter ?? "", placeholder: "Empty" });
+  const firstBox = h("div", { class: "grid2" }, h("label", { class: "field" }, h("span", {}, "First page header"), h1), h("label", { class: "field" }, h("span", {}, "First page footer"), f1));
+  const showFirst = () => firstBox.classList.toggle("hidden", !diff.checked);
+  diff.addEventListener("change", showFirst);
+  showFirst();
   openDialog(
     "Header & Footer",
     [
       h("label", { class: "field" }, h("span", {}, "Header"), header),
       h("label", { class: "field" }, h("span", {}, "Footer"), footer),
-      h("p", { class: "muted small" }, "Use {PAGE} for the page number and {PAGES} for the total. They appear in Word, PDF, ODT and RTF exports."),
+      h("p", { class: "muted small" }, "Use {PAGE} for the page number and {PAGES} for the total. They show on every page, in print and in Word, PDF, ODT and RTF files."),
       h("label", { class: "check" }, pn, " Show page numbers (Page X of Y) when the footer is empty"),
+      h("label", { class: "check" }, diff, " Different first page"),
+      firstBox,
     ],
     [{ label: "Cancel", value: "cancel" }, { label: "OK", value: "ok", primary: true }],
     {
@@ -87,6 +140,9 @@ export function showHeaderFooter() {
           S.doc.header = header.value;
           S.doc.footer = footer.value;
           S.doc.pageNumbers = pn.checked;
+          S.doc.differentFirst = diff.checked;
+          S.doc.firstHeader = h1.value;
+          S.doc.firstFooter = f1.value;
           markDirty();
         }
         return true;
@@ -102,7 +158,7 @@ export function showThemes(anchor?: HTMLElement) {
   let d: ReturnType<typeof openDialog> | null = null;
   for (const t of THEMES) {
     grid.append(
-      h("button", { class: "theme-card" + (t.id === S.doc.theme ? " active" : ""), onclick: () => { S.doc.theme = t.id; markDirty(); d?.close(); } },
+      h("button", { class: "theme-card" + (!S.doc.custom && t.id === S.doc.theme ? " active" : ""), onclick: () => { S.doc.theme = t.id; delete S.doc.custom; markDirty(); d?.close(); } },
         h("div", { class: "theme-sample", style: `font-family:'${t.headingFont}';color:${t.headingColor}` }, "Heading"),
         h("div", { class: "theme-body", style: `font-family:'${t.bodyFont}'` }, "The quick brown fox jumps over the lazy dog."),
         h("div", { class: "theme-name" }, t.name)),

@@ -100,10 +100,13 @@ body.mobile .hf-area:hover { outline: 0; }
   body.mobile.mobile-view .page { width: auto !important; padding: 18px 16px 40vh !important; min-height: 100%; box-shadow: none; }
   body.mobile.mobile-view .page-lines, body.mobile.mobile-view .hf-area { display: none; }
   body.mobile.mobile-view #editor-host .ProseMirror { min-height: 50vh !important; }
-  body.mobile.mobile-view .doc-content { column-count: 1; }
+  body.mobile.mobile-view .page { background: var(--page); }
+  body.mobile.mobile-view .doc-content, body.mobile.mobile-view .page.paged .doc-content { column-count: 1; column-height: auto; column-wrap: nowrap; row-gap: 0; }
+  body.mobile.mobile-view .page.paged .page-break { margin-bottom: 0; }
   body.mobile.mobile-view .doc-content .page-break { height: 24px !important; }
+  body.mobile.mobile-view .doc-content .page-break, body.mobile.mobile-view .doc-content [data-break-before] { break-before: auto !important; break-after: auto !important; }
   body.mobile.mobile-view .doc-content table { table-layout: auto; }
-  body.mobile.mobile-view .doc-content .tableWrapper { overflow-x: auto; }
+  body.mobile.mobile-view .page.paged .doc-content .tableWrapper { overflow-x: auto; }
 }
 
 /* ----- status bar ----- */

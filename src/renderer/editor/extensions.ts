@@ -3,12 +3,12 @@ import { Extension, Mark, Node, mergeAttributes } from "@tiptap/core";
 import { Plugin, PluginKey, TextSelection, type EditorState, type Transaction } from "@tiptap/pm/state";
 import { Mapping, ReplaceStep } from "@tiptap/pm/transform";
 import type { EditorView } from "@tiptap/pm/view";
-import { collectHeadings } from "../doc/model";
+import { collectHeadings, type TocItem } from "../doc/model";
 
 declare module "@tiptap/core" {
   interface Commands<ReturnType> {
     pageBreak: { setPageBreak: () => ReturnType };
-    tableOfContents: { insertTableOfContents: () => ReturnType; refreshTableOfContents: () => ReturnType };
+    tableOfContents: { insertTableOfContents: (items?: TocItem[]) => ReturnType; refreshTableOfContents: (items?: TocItem[]) => ReturnType };
     comment: {
       addComment: (attrs: { id: string; author: string; text: string }) => ReturnType;
       removeComment: (id: string) => ReturnType;
@@ -76,26 +76,26 @@ export const TableOfContents = Node.create({
     return [{ tag: "nav[data-toc]" }];
   },
   renderHTML({ node, HTMLAttributes }) {
-    const items: { level: number; text: string }[] = node.attrs.items ?? [];
+    const items: TocItem[] = node.attrs.items ?? [];
     return [
       "nav",
       mergeAttributes(HTMLAttributes, { "data-toc": "", class: "toc" }),
       ["div", { class: "toc-title" }, "Contents"],
       ...(items.length
-        ? items.map((it) => ["div", { class: `toc-item toc-l${it.level}` }, it.text])
+        ? items.map((it, i) => ["div", { class: `toc-item toc-l${it.level}`, "data-toc-i": String(i) }, ["span", { class: "toc-text" }, it.text], ["span", { class: "toc-page" }, it.page ? String(it.page) : ""]])
         : [["div", { class: "toc-empty" }, "Add headings, then choose References ▸ Update Table."]]),
     ] as never;
   },
   addCommands() {
     return {
       insertTableOfContents:
-        () =>
+        (items) =>
         ({ editor, chain }) =>
-          chain().insertContent({ type: this.name, attrs: { items: collectHeadings(editor.getJSON()) } }).run(),
+          chain().insertContent({ type: this.name, attrs: { items: items ?? collectHeadings(editor.getJSON()) } }).run(),
       refreshTableOfContents:
-        () =>
+        (given) =>
         ({ editor, tr, dispatch }) => {
-          const items = collectHeadings(editor.getJSON());
+          const items = given ?? collectHeadings(editor.getJSON());
           let found = false;
           tr.doc.descendants((n, pos) => {
             if (n.type.name === this.name) {
@@ -175,7 +175,8 @@ export const Insertion = Mark.create({
   inclusive: true,
   excludes: "deletion",
   addAttributes: changeAttrs,
-  parseHTML: () => [{ tag: "ins" }],
+  // Ahead of Underline and Strikethrough, which also read these tags.
+  parseHTML: () => [{ tag: "ins[data-author]", priority: 100 }],
   renderHTML: ({ HTMLAttributes }) => ["ins", mergeAttributes(HTMLAttributes, { class: "tc-ins" }), 0],
 });
 
@@ -184,7 +185,7 @@ export const Deletion = Mark.create({
   inclusive: false,
   excludes: "insertion",
   addAttributes: changeAttrs,
-  parseHTML: () => [{ tag: "del" }],
+  parseHTML: () => [{ tag: "del[data-author]", priority: 100 }],
   renderHTML: ({ HTMLAttributes }) => ["del", mergeAttributes(HTMLAttributes, { class: "tc-del" }), 0],
 });
 

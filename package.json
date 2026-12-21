@@ -1,7 +1,7 @@
 {
   "name": "asd-word-processor",
   "productName": "A.S.D Wordprocessing",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "A Windows word processor with Word (.docx) support, letter templates, printing, exports and an AI writing assistant.",
   "author": "Alastair Duncan",
   "license": "UNLICENSED",
@@ -13,7 +13,7 @@
     "start": "electron .",
     "typecheck": "tsc --noEmit",
     "test": "vitest run",
-    "test:e2e": "npm run build && node test/e2e/smoke.mjs && node test/e2e/ai-providers.mjs",
+    "test:e2e": "npm run build && node test/e2e/smoke.mjs && node test/e2e/ai-providers.mjs && node test/e2e/pages.mjs",
     "dist": "npm run build && electron-builder --win --publish never",
     "dist:dir": "npm run build && electron-builder --win dir --publish never",
     "build:android": "vite build --config vite.mobile.config.mts && cap sync android",
