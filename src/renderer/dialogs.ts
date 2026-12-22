@@ -3,7 +3,7 @@ import readXlsxFile from "read-excel-file/browser";
 import type { PageSetup } from "../shared/types";
 import { PROVIDERS, providerById, type ModelInfo } from "../shared/providers";
 import { S } from "./state";
-import { THEMES, themeById } from "./doc/model";
+import { THEMES, themeById, type HfPicture, type Side } from "./doc/model";
 import type { ParagraphFormat } from "./editor/format";
 import { h, icon, openDialog, popupMenu, toast, alertBox } from "./ui/dom";
 import { markDirty, serialise } from "./docops";
@@ -119,14 +119,55 @@ export function showHeaderFooter() {
   const h1 = h("input", { class: "input", value: S.doc.firstHeader ?? "", placeholder: "Empty" });
   const f1 = h("input", { class: "input", value: S.doc.firstFooter ?? "", placeholder: "Empty" });
   const firstBox = h("div", { class: "grid2" }, h("label", { class: "field" }, h("span", {}, "First page header"), h1), h("label", { class: "field" }, h("span", {}, "First page footer"), f1));
+  const sides = (v: Side = "center") => h("select", { class: "input", "aria-label": "Position" }, ...(["left", "center", "right"] as const).map((x) => h("option", { value: x, selected: x === v }, { left: "Left", center: "Centre", right: "Right" }[x])));
+  const headSide = sides(S.doc.headerAlign), footSide = sides(S.doc.footerAlign);
+  /** Choosing, sizing and placing a header or footer picture. */
+  const picture = (now?: HfPicture) => {
+    let pic = now && { ...now };
+    const box = h("div", { class: "hf-pic" });
+    const draw = () => {
+      box.replaceChildren(h("button", { class: "btn small", type: "button", onclick: async () => {
+        const f = await window.api.pickImage();
+        if (!f) return;
+        const size = await new Promise<[number, number]>((done) => {
+          const im = new Image();
+          im.onload = () => done([im.naturalWidth || 200, im.naturalHeight || 100]);
+          im.onerror = () => done([200, 100]);
+          im.src = f.dataUrl;
+        });
+        // Starts at 15 mm tall, a usual size for a logo.
+        const height = Math.min(size[1], 57);
+        pic = { src: f.dataUrl, height, width: Math.round((size[0] / size[1]) * height), align: pic?.align ?? "left" };
+        draw();
+      } }, pic ? "Change picture…" : "Add a picture or logo…"));
+      if (!pic) return;
+      const cur = pic;
+      const side = sides(cur.align);
+      side.addEventListener("change", () => (cur.align = side.value as Side));
+      const wide = h("input", { class: "input", type: "number", min: "5", max: "250", step: "1", value: String(Math.round((cur.width * 25.4) / 96)), "aria-label": "Width in millimetres", style: "width:70px" });
+      wide.addEventListener("input", () => {
+        const w = (Math.min(250, Math.max(5, +wide.value || 5)) * 96) / 25.4;
+        cur.height = Math.round((cur.height / cur.width) * w);
+        cur.width = Math.round(w);
+      });
+      box.prepend(h("img", { src: cur.src, alt: "" }));
+      box.append(side, wide, "mm wide", h("button", { class: "btn small", type: "button", onclick: () => { pic = undefined; draw(); } }, "Remove"));
+    };
+    draw();
+    return { box, get: () => pic };
+  };
+  const pics = { header: picture(S.doc.headerPicture), footer: picture(S.doc.footerPicture), first: picture(S.doc.firstHeaderPicture), firstFoot: picture(S.doc.firstFooterPicture) };
+  firstBox.append(pics.first.box, pics.firstFoot.box);
   const showFirst = () => firstBox.classList.toggle("hidden", !diff.checked);
   diff.addEventListener("change", showFirst);
   showFirst();
   openDialog(
     "Header & Footer",
     [
-      h("label", { class: "field" }, h("span", {}, "Header"), header),
-      h("label", { class: "field" }, h("span", {}, "Footer"), footer),
+      h("div", { class: "hf-row" }, h("label", { class: "field" }, h("span", {}, "Header"), header), headSide),
+      pics.header.box,
+      h("div", { class: "hf-row" }, h("label", { class: "field" }, h("span", {}, "Footer"), footer), footSide),
+      pics.footer.box,
       h("p", { class: "muted small" }, "Use {PAGE} for the page number and {PAGES} for the total. They show on every page, in print and in Word, PDF, ODT and RTF files."),
       h("label", { class: "check" }, pn, " Show page numbers (Page X of Y) when the footer is empty"),
       h("label", { class: "check" }, diff, " Different first page"),
@@ -134,7 +175,7 @@ export function showHeaderFooter() {
     ],
     [{ label: "Cancel", value: "cancel" }, { label: "OK", value: "ok", primary: true }],
     {
-      width: 480,
+      width: 540,
       onButton: (v) => {
         if (v === "ok") {
           S.doc.header = header.value;
@@ -143,6 +184,13 @@ export function showHeaderFooter() {
           S.doc.differentFirst = diff.checked;
           S.doc.firstHeader = h1.value;
           S.doc.firstFooter = f1.value;
+          const sideOf = (el: HTMLSelectElement) => (el.value === "center" ? undefined : (el.value as Side));
+          S.doc.headerAlign = sideOf(headSide);
+          S.doc.footerAlign = sideOf(footSide);
+          S.doc.headerPicture = pics.header.get();
+          S.doc.footerPicture = pics.footer.get();
+          S.doc.firstHeaderPicture = pics.first.get();
+          S.doc.firstFooterPicture = pics.firstFoot.get();
           markDirty();
         }
         return true;

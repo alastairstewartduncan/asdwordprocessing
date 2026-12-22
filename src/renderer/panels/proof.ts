@@ -123,7 +123,8 @@ export async function editFootnote(row?: HTMLElement) {
 }
 
 export async function editAltText() {
-  if (!S.editor.isActive("image")) return toast("Click a picture first.");
-  const r = await textPrompt("Alt Text", "Describe the picture for someone who can't see it", S.editor.getAttributes("image").alt ?? "");
-  if (r.button === "ok") S.editor.chain().focus().updateAttributes("image", { alt: r.text }).run();
+  const type = ["image", "chart", "shape"].find((t) => S.editor.isActive(t));
+  if (!type) return toast("Click a picture first.");
+  const r = await textPrompt("Alt Text", "Describe the picture for someone who can't see it", S.editor.getAttributes(type).alt ?? "");
+  if (r.button === "ok") S.editor.chain().focus().updateAttributes(type, { alt: r.text }).run();
 }

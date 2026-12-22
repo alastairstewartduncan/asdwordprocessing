@@ -1,4 +1,5 @@
 // Renderer entry point: builds the window chrome, the editor and wires everything together.
+import "@fontsource/stix-two-math/latin-400.css";
 import "./styles.css";
 import { S } from "./state";
 import { createEditor } from "./editor";
@@ -13,6 +14,7 @@ import { buildCommentsPane, buildNavPane, refreshComments, refreshNav } from "./
 import { trackKey } from "./editor/extensions";
 import { countWords } from "./features/text-tools";
 import * as ops from "./docops";
+import { editObjectAt } from "./panels/objects";
 import logoMark from "./assets/logo-mark.png";
 import { formatForName } from "../shared/formats";
 
@@ -58,6 +60,8 @@ async function boot() {
     }
   });
   canvas.addEventListener("dblclick", (e) => {
+    const object = (e.target as HTMLElement).closest<HTMLElement>(".equation, [data-chart], [data-shape]");
+    if (object) return editObjectAt(object);
     // The headers and footers sit behind the text layer, so look through it.
     if (document.elementsFromPoint(e.clientX, e.clientY).some((x) => x.classList.contains("hf-area"))) run("ins.headerFooter");
   });

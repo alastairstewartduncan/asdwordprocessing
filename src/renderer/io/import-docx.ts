@@ -6,7 +6,10 @@
 import JSZip from "jszip";
 import type { ImportResult } from "./importers";
 import type { PageSetup } from "../../shared/types";
-import { blockStyle, DEFAULT_SPACE_AFTER, LIST_SPACE_AFTER, PAGE_SIZES_MM, STYLE_KEYS, type BlockStyle, type DocTheme, type StyleKey } from "../doc/model";
+import { blockStyle, DEFAULT_SPACE_AFTER, LIST_SPACE_AFTER, PAGE_SIZES_MM, STYLE_KEYS, type BlockStyle, type DocSettings, type DocTheme, type HfPicture, type Side, type StyleKey } from "../doc/model";
+import { ommlToLatex } from "../doc/math";
+import { readChart, readShape } from "./docx-objects";
+import { OWN } from "./docx-parts";
 import { escapeXml as esc } from "./style-utils";
 
 // ---------- XML helpers (namespace prefixes are always the standard ones in Word files) ----------
@@ -100,6 +103,10 @@ class DocxReader {
   private comments = new Map<string, { author: string; date: string; text: string }>();
   private notes = new Map<string, string>();
   private themeFonts: Record<string, string> = {};
+  private themeColors: Record<string, string> = {};
+  private charts = new Map<string, Document>();
+  /** How wide the text is, in pixels, to tell which side a picture is on. */
+  private textWidth = 600;
   private theme!: DocTheme;
   private bodyStyleId = "";
   private openComments = new Set<string>();
@@ -108,6 +115,7 @@ class DocxReader {
   /** Field codes being read: { instr, inResult }. */
   private fields: { instr: string; result: boolean }[] = [];
   private tocDepth = -1;
+  private floats: string[] = [];
   private tocWritten = false;
 
   constructor(private zip: JSZip) {}
@@ -237,6 +245,10 @@ class DocxReader {
       const face = val(kid(all(th, `a:${k}Font`)[0], "a:latin"), "typeface");
       if (face && !face.startsWith("+")) this.themeFonts[k] = face;
     }
+    for (const c of kids(all(th, "a:clrScheme")[0])) {
+      const v = val(kid(c, "a:srgbClr"), "val") ?? val(kid(c, "a:sysClr"), "lastClr");
+      if (v) this.themeColors[c.nodeName.slice(2)] = `#${v.toLowerCase()}`;
+    }
     const doc = await this.xml("word/styles.xml");
     const def = all(doc, "w:docDefaults")[0];
     this.defaultRun = merge({ font: "Times New Roman", size: 10 } as Run, this.runProps(kid(kid(def, "w:rPrDefault"), "w:rPr")));
@@ -355,14 +367,16 @@ class DocxReader {
         if (!val(n, "w:type") || val(n, "w:type") === "normal") this.notes.set(`${tag}:${val(n, "w:id")}`, this.plain(n).replace(/\s*\n\s*/g, " "));
   }
 
-  private async readImages() {
+  private async readImages(rels = this.rels): Promise<Map<string, string>> {
+    const images = new Map<string, string>();
     const mime: Record<string, string> = { png: "image/png", jpg: "image/jpeg", jpeg: "image/jpeg", gif: "image/gif", bmp: "image/bmp", webp: "image/webp", svg: "image/svg+xml" };
-    for (const [id, r] of this.rels) {
+    for (const [id, r] of rels) {
       const ext = /\.(\w+)$/.exec(r.target)?.[1].toLowerCase() ?? "";
       if (r.external || !mime[ext]) continue;
       const data = await this.zip.file(this.partPath(r.target))?.async("base64");
-      if (data) this.images.set(id, `data:${mime[ext]};base64,${data}`);
+      if (data) images.set(id, `data:${mime[ext]};base64,${data}`);
     }
+    return images;
   }
 
   // ---------- inline content ----------
@@ -522,8 +536,10 @@ class DocxReader {
           case "w:sdt": walk(kid(c, "w:sdtContent") ?? c, change, link); break;
           case "w:smartTag": case "w:customXml": case "w:dir": case "w:bdo": walk(c, change, link); break;
           case "m:oMath": case "m:oMathPara":
-            this.lost.add("equations (kept as plain text)");
-            add(esc(all(c, "m:t").map((t) => t.textContent).join("")), change, link);
+            for (const m of c.nodeName === "m:oMath" ? [c] : kids(c).filter((k) => k.nodeName === "m:oMath")) {
+              const latex = ommlToLatex(m);
+              if (latex) add(`<span data-equation="${esc(latex)}"${c.nodeName === "m:oMathPara" ? ' data-display=""' : ""}></span>`, change, "");
+            }
             break;
         }
       }
@@ -533,27 +549,73 @@ class DocxReader {
     return pieces;
   }
 
+  /** Where a drawing sits: round which side the text flows, or how it's aligned when it's on a line of its own. */
+  private placement(d: Element, width: number): { wrap?: "left" | "right"; align?: Side } {
+    const a = all(d, "wp:anchor")[0];
+    if (!a) return {};
+    const h = kid(a, "wp:positionH"), v = kid(a, "wp:positionV");
+    const named = kid(h, "wp:align")?.textContent?.trim();
+    const offset = (Number(kid(h, "wp:posOffset")?.textContent ?? 0) || 0) / 9525;
+    const middle = (offset + width / 2) / this.textWidth;
+    const side: Side = named ? (/right|outside/.test(named) ? "right" : named === "center" ? "center" : "left") : middle > 0.6 ? "right" : middle < 0.4 ? "left" : "center";
+    const wraps = ["wp:wrapSquare", "wp:wrapTight", "wp:wrapThrough"].some((n) => kid(a, n));
+    const settled = !!named && val(v, "relativeFrom") === "paragraph" && !Number(kid(v, "wp:posOffset")?.textContent ?? 0);
+    if (!settled || (wraps && side === "center") || !(wraps || kid(a, "wp:wrapTopAndBottom"))) this.lost.add("the exact position of floating pictures and shapes");
+    return wraps && side !== "center" && width < this.textWidth * 0.85 ? { wrap: side } : { align: side };
+  }
+
   private drawing(d: Element, block: (h: string) => void) {
+    const ext = all(d, "wp:extent")[0];
+    const w = (num(val(ext, "cx")) ?? 0) / 9525;
+    const h = (num(val(ext, "cy")) ?? 0) / 9525;
+    const pr = all(d, "wp:docPr")[0];
+    const alt = val(pr, "descr") ?? "";
+    const own = (val(pr, "name") ?? "").startsWith(`${OWN} `);
+    const at = this.placement(d, w);
+    /** Adds an <img>, either floating or on its own line. */
+    const place = (attrs: string, width: number, height: number) => {
+      const img = `<img ${attrs}${width && height ? ` width="${Math.round(width)}" height="${Math.round(height)}"` : ""}`;
+      if (at.wrap) this.floats.push(`${img} data-wrap="${at.wrap}">`);
+      else block(`${img}${at.align ? (at.align === "left" ? "" : ` data-align="${at.align}"`) : "@ALIGN@"}>`);
+    };
+
+    const shapes = all(d, "wps:wsp");
     const box = all(d, "w:txbxContent")[0];
+    if (shapes.length === 1 && !(box && (all(box, "w:tbl").length || all(box, "w:drawing").length || all(box, "w:pict").length || (box.textContent ?? "").length > 400))) {
+      const s = readShape(shapes[0], this.themeColors, box ? this.plain(box).split("\n") : []);
+      if (s) {
+        if (!s.exact) this.lost.add("some shape styling (effects, rotation or mixed text formatting)");
+        const height = s.callout ? h * 1.125 : Math.max(h, 12);
+        place(`data-shape="${esc(JSON.stringify(s.data))}" alt="${esc(alt)}"`, w, height);
+        return;
+      }
+    }
     if (box) {
       this.lost.add("text boxes (their text is kept)");
       block(this.blocks(kids(box), {}));
       return;
     }
-    if (all(d, "c:chart").length) this.lost.add("charts");
-    else if (all(d, "dgm:relIds").length) this.lost.add("SmartArt");
+
+    const chart = all(d, "c:chart")[0];
+    if (chart) {
+      const part = this.charts.get(val(chart, "r:id") ?? "");
+      const c = part && readChart(part, this.themeColors);
+      if (!c) this.lost.add("charts of a kind this app can't draw");
+      else {
+        if (!c.exact) this.lost.add("some chart types (shown as the nearest simple chart)");
+        else if (!own) this.lost.add("some chart styling (the data, colours and titles are kept)");
+        place(`data-chart="${esc(JSON.stringify(c.data))}" alt="${esc(alt)}"`, w || 480, h || 288);
+      }
+      return;
+    }
+    if (all(d, "dgm:relIds").length) { this.lost.add("SmartArt"); return; }
+
     const pics = all(d, "a:blip").length ? all(d, "a:blip") : all(d, "v:imagedata");
-    if (!pics.length && !all(d, "c:chart").length && !all(d, "dgm:relIds").length) this.lost.add("drawn shapes");
-    if (all(d, "wp:anchor").length) this.lost.add("wrapped or floating pictures (placed in line with the text)");
-    const ext = all(d, "wp:extent")[0];
-    const w = num(val(ext, "cx"));
-    const h = num(val(ext, "cy"));
-    const alt = val(all(d, "wp:docPr")[0], "descr") ?? "";
+    if (!pics.length) this.lost.add("some drawn shapes");
     for (const b of pics) {
       const src = this.images.get(val(b, "r:embed") ?? val(b, "r:id") ?? "");
       if (!src) { this.lost.add("pictures in a format that can't be shown (such as EMF)"); continue; }
-      const size = pics.length === 1 && w && h ? ` width="${Math.round(w / 9525)}" height="${Math.round(h / 9525)}"` : "";
-      block(`<img src="${src}" alt="${esc(alt)}"${size}@ALIGN@>`);
+      place(`src="${src}" alt="${esc(alt)}"`, pics.length === 1 ? w : 0, h);
     }
   }
 
@@ -595,6 +657,12 @@ class DocxReader {
       const level = numId && numId !== "0" ? this.levels.get(numId)?.[ilvl] : undefined;
       if (level) p = merge(p, direct.numId ? level.para : merge(level.para, this.stylePara(styleId, {})));
       p = merge(p, direct);
+      // An equation on its own line is centred unless it says otherwise.
+      const eq = kids(el).find((k) => k.nodeName === "m:oMathPara");
+      if (eq && !all(el, "w:t").length) {
+        const jc = val(kid(kid(eq, "m:oMathParaPr"), "m:jc"), "m:val");
+        if (jc !== "left") p.align = jc === "right" ? "right" : "center";
+      }
       const contextual = !!p.contextual;
       if (contextual && lastStyle === styleId) p.before = 0;
 
@@ -673,8 +741,12 @@ class DocxReader {
       let html = "";
       const align = p.align && p.align !== "left" && p.align !== "justify" ? ` data-align="${p.align}"` : "";
       const onlyBlocks = pieces.length > 0 && !hasText;
+      // Things the text flows round come before the paragraph they're anchored to.
+      const floats = this.floats.splice(0).join("");
       for (const x of pieces) html += x.block ? x.html.replace(/@ALIGN@/g, align) : `<${tag}${attrs}>${x.html}</${tag}>`;
       if (!pieces.length || (onlyBlocks && asList)) html = `<${tag}${attrs}></${tag}>${html}`;
+      if (!asList) html = floats + html;
+      else html += floats;
 
       if (asList) {
         setQuote(false);
@@ -836,15 +908,46 @@ class DocxReader {
 
   // ---------- sections, headers and footers ----------
 
-  private async headerFooter(sect: Element | undefined, kind: "header" | "footer", type: string): Promise<string | undefined> {
+  private async headerFooter(sect: Element | undefined, kind: "header" | "footer", type: string): Promise<{ text: string; align: Side; picture?: HfPicture; room: number } | undefined> {
     const ref = kids(sect).find((k) => k.nodeName === `w:${kind}Reference` && (val(k, "w:type") ?? "default") === type);
     const target = this.rels.get(val(ref, "r:id") ?? "")?.target;
     if (!target) return undefined;
-    const doc = await this.xml(this.partPath(target));
+    const path = this.partPath(target);
+    const doc = await this.xml(path);
     if (!doc) return undefined;
-    if (all(doc, "w:drawing").length || all(doc, "w:pict").length) this.lost.add(`pictures in the ${kind}`);
+
+    const sideOf = (p: Element, tabs = 0): Side => {
+      const pPr = kid(p, "w:pPr");
+      const a = merge(this.stylePara(val(kid(pPr, "w:pStyle")) ?? this.bodyStyleId, this.defaultPara), this.paraProps(pPr)).align;
+      // Word's header style has a centre and a right tab stop.
+      return a === "center" || a === "right" ? a : tabs === 1 ? "center" : tabs > 1 ? "right" : "left";
+    };
+    let picture: HfPicture | undefined;
+    let room = 0;
+    const drawings = [...all(doc, "w:drawing"), ...all(doc, "w:pict")];
+    if (drawings.length) {
+      const images = await this.readImages(await this.readRels(path.replace(/([^/]+)$/, "_rels/$1.rels")));
+      for (const d of drawings) {
+        const src = images.get(val(all(d, "a:blip")[0], "r:embed") ?? "");
+        const ext = all(d, "wp:extent")[0];
+        const width = (num(val(ext, "cx")) ?? 0) / 9525, height = (num(val(ext, "cy")) ?? 0) / 9525;
+        if (!src || picture || !width || !height) { this.lost.add(`some pictures or shapes in the ${kind}`); continue; }
+        let p: Element | null = d;
+        while (p && p.nodeName !== "w:p") p = p.parentNode as Element | null;
+        const anchor = all(d, "wp:anchor")[0];
+        const named = kid(kid(anchor, "wp:positionH"), "wp:align")?.textContent?.trim();
+        const middle = ((Number(all(anchor, "wp:posOffset")[0]?.textContent ?? 0) || 0) / 9525 + width / 2) / this.textWidth;
+        const align: Side = !anchor ? (p ? sideOf(p) : "left") : named ? (named === "center" ? "center" : named === "right" ? "right" : "left") : middle > 0.6 ? "right" : middle < 0.4 ? "left" : "center";
+        picture = { src, width: Math.round(width), height: Math.round(height), align };
+        // A picture in the line pushes the text of the page down; a floating one doesn't.
+        if (!anchor) room = (height / 96) * 25.4;
+      }
+    }
+
+    let align: Side | undefined;
     const lines = all(doc, "w:p").map((p) => {
       let t = "";
+      let tabs = 0;
       let instr: string | null = null;
       const field = (code: string) => (/\bNUMPAGES\b/.test(code) ? "{PAGES}" : /\bPAGE\b/.test(code) ? "{PAGE}" : "");
       const walk = (e: Element) => {
@@ -855,15 +958,16 @@ class DocxReader {
             else if (k === "end") { t += field(instr ?? ""); instr = null; }
           } else if (c.nodeName === "w:instrText") instr = (instr ?? "") + (c.textContent ?? "");
           else if (c.nodeName === "w:t") { if (instr === null || !field(instr)) t += c.textContent ?? ""; }
-          else if (c.nodeName === "w:tab") t += "   ";
+          else if (c.nodeName === "w:tab") { if (!t.trim()) tabs++; t += "   "; }
           else if (c.nodeName === "w:fldSimple" && field(val(c, "w:instr") ?? "")) t += field(val(c, "w:instr")!);
-          else if (!/^w:(pPr|rPr|del|p)$/.test(c.nodeName)) walk(c);
+          else if (!/^w:(pPr|rPr|del|p|drawing|pict)$/.test(c.nodeName)) walk(c);
         }
       };
       walk(p);
+      if (t.trim()) align ??= sideOf(p, tabs);
       return t.trim();
     });
-    return lines.filter(Boolean).join("  ") || "";
+    return { text: lines.filter(Boolean).join("  "), align: align ?? "center", picture, room: room ? room + (lines.some(Boolean) ? 6 : 0) : 0 };
   }
 
   private pageSetup(sect: Element | undefined): Partial<PageSetup> | undefined {
@@ -895,8 +999,17 @@ class DocxReader {
     await this.readStyles();
     await this.readNumbering();
     await this.readNotes();
-    await this.readImages();
-    const html = this.blocks(kids(body), {});
+    this.images = await this.readImages();
+    for (const [id, r] of this.rels) {
+      if (!/(^|\/)charts\/[^/]+\.xml$/.test(r.target)) continue;
+      const chart = await this.xml(this.partPath(r.target));
+      if (chart) this.charts.set(id, chart);
+    }
+    const lastSect = all(body, "w:sectPr").pop();
+    const px = (e: Element | undefined, n: string, d: number) => (num(val(e, n)) ?? d) / 15;
+    const mar = kid(lastSect, "w:pgMar");
+    this.textWidth = Math.max(100, px(kid(lastSect, "w:pgSz"), "w:w", 11906) - px(mar, "w:left", 1440) - px(mar, "w:right", 1440));
+    const html = this.blocks(kids(body), {}) + this.floats.splice(0).join("");
 
     const sections = all(body, "w:sectPr");
     const sect = sections[sections.length - 1];
@@ -908,16 +1021,35 @@ class DocxReader {
     const titlePg = toggle(kid(sect, "w:titlePg")) ?? false;
     const cols = num(val(kid(sect, "w:cols"), "w:num")) ?? 1;
     if (withRef("header", "even") && all(await this.xml("word/settings.xml"), "w:evenAndOddHeaders").length) this.lost.add("separate headers for odd and even pages");
+    const [head, foot] = [await hf("header", "default"), await hf("footer", "default")];
+    const [head1, foot1] = titlePg ? [await hf("header", "first"), await hf("footer", "first")] : [undefined, undefined];
+    const page = this.pageSetup(sect);
+    // A tall header or footer pushes the text away from it, so the margin has to be as big.
+    const edge = (n: string) => ((num(val(kid(sect, "w:pgMar"), n)) ?? 708) / 1440) * 25.4;
+    const need = (n: string, ...parts: ({ room: number } | undefined)[]) => { const r = Math.max(0, ...parts.map((x) => x?.room ?? 0)); return r ? Math.round((edge(n) + r) * 10) / 10 : 0; };
+    if (page?.margins) {
+      page.margins.top = Math.max(page.margins.top, need("w:header", head, head1));
+      page.margins.bottom = Math.max(page.margins.bottom, need("w:footer", foot, foot1));
+    }
+    const extras: Partial<DocSettings> = {};
+    const side = (a: typeof head, b: typeof head) => (a?.text ? a.align : b?.text ? b.align : "center");
+    if (side(head, head1) !== "center") extras.headerAlign = side(head, head1);
+    if (side(foot, foot1) !== "center") extras.footerAlign = side(foot, foot1);
+    if (head?.picture) extras.headerPicture = head.picture;
+    if (foot?.picture) extras.footerPicture = foot.picture;
+    if (head1?.picture) extras.firstHeaderPicture = head1.picture;
+    if (foot1?.picture) extras.firstFooterPicture = foot1.picture;
     return {
       html,
       warnings: [],
       lost: [...this.lost],
-      page: this.pageSetup(sect),
+      page,
       columns: (cols >= 3 ? 3 : cols === 2 ? 2 : 1),
       theme: this.theme,
-      header: await hf("header", "default"),
-      footer: await hf("footer", "default"),
-      ...(titlePg ? { differentFirst: true, firstHeader: (await hf("header", "first")) ?? "", firstFooter: (await hf("footer", "first")) ?? "" } : {}),
+      header: head?.text,
+      footer: foot?.text,
+      extras,
+      ...(titlePg ? { differentFirst: true, firstHeader: head1?.text ?? "", firstFooter: foot1?.text ?? "" } : {}),
     };
   }
 }

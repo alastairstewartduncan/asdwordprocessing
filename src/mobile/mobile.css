@@ -105,6 +105,9 @@ body.mobile .hf-area:hover { outline: 0; }
   body.mobile.mobile-view .page.paged .page-break { margin-bottom: 0; }
   body.mobile.mobile-view .doc-content .page-break { height: 24px !important; }
   body.mobile.mobile-view .doc-content .page-break, body.mobile.mobile-view .doc-content [data-break-before] { break-before: auto !important; break-after: auto !important; }
+  body.mobile.mobile-view .doc-content [data-resize-container]:has(img[data-wrap]) { float: none; margin: 4pt 0; }
+  body.mobile.mobile-view .equation { white-space: normal; }
+  body.mobile .chart-dlg { grid-template-columns: 1fr; }
   body.mobile.mobile-view .doc-content table { table-layout: auto; }
   body.mobile.mobile-view .page.paged .doc-content .tableWrapper { overflow-x: auto; }
 }

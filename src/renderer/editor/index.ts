@@ -10,6 +10,7 @@ import Superscript from "@tiptap/extension-superscript";
 import { CharacterCount, Placeholder } from "@tiptap/extensions";
 import { Comment, Deletion, Insertion, PageBreak, TableOfContents, TrackChanges } from "./extensions";
 import { Caps, Footnote, ParagraphFormatting } from "./format";
+import { ChartNode, Equation, ShapeNode } from "./objects";
 import { Search } from "./search";
 
 export interface EditorOptions {
@@ -49,6 +50,9 @@ export function createEditor(opts: EditorOptions): Editor {
       ParagraphFormatting,
       Caps,
       Footnote,
+      Equation,
+      ChartNode,
+      ShapeNode,
       Search,
     ],
     content: "<p></p>",

@@ -2,7 +2,7 @@
 import mammoth from "mammoth/mammoth.browser.js";
 import { marked } from "marked";
 import type { OpenedFile, PageSetup } from "../../shared/types";
-import type { DocTheme } from "../doc/model";
+import type { DocSettings, DocTheme } from "../doc/model";
 import { readDocx } from "./import-docx";
 import { importOdt } from "./import-odt";
 import { importRtf } from "./import-rtf";
@@ -17,6 +17,8 @@ export interface ImportResult {
   differentFirst?: boolean;
   firstHeader?: string;
   firstFooter?: string;
+  /** Header and footer pictures and alignment. */
+  extras?: Partial<DocSettings>;
   columns?: 1 | 2 | 3;
   /** The document's own fonts and styles. */
   theme?: DocTheme;
@@ -43,7 +45,7 @@ export async function importFile(file: OpenedFile): Promise<ImportResult> {
     case "odt":
       return importOdt(base64ToArrayBuffer(file.data));
     case "rtf":
-      return importRtf(file.data);
+      return { ...importRtf(file.data), lost: ["some Rich Text formatting (such as headers, pictures and spacing)"] };
     case "csv":
       return { html: csvToTable(file.data, /\.tsv$/i.test(file.name) ? "\t" : undefined), warnings: [] };
     case "md":

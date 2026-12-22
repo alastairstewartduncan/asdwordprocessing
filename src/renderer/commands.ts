@@ -5,6 +5,7 @@ import * as ops from "./docops";
 import * as dlg from "./dialogs";
 import * as ai from "./panels/ai";
 import * as proof from "./panels/proof";
+import * as objects from "./panels/objects";
 import * as panes from "./panels/panes";
 import { prompt, toast } from "./ui/dom";
 import { toPoints } from "./io/style-utils";
@@ -83,6 +84,9 @@ async function insertLink() {
   else chain().extendMarkRange("link").setLink({ href }).run();
 }
 
+const OBJ = ["image", "chart", "shape"];
+const objectActive = () => OBJ.some((t) => e().isActive(t));
+
 async function insertImage() {
   const img = await window.api.pickImage();
   if (img) chain().setImage({ src: img.dataUrl, alt: img.name }).run();
@@ -99,10 +103,10 @@ function indent(dir: 1 | -1) {
 }
 
 function align(v: "left" | "center" | "right" | "justify") {
-  if (e().isActive("image")) chain().setImageAlign(v === "justify" ? "left" : v).run();
+  if (objectActive()) chain().setImageAlign(v === "justify" ? "left" : v).run();
   else chain().setTextAlign(v).run();
 }
-const aligned = (v: string) => (e().isActive("image") ? (e().getAttributes("image").align ?? "left") === v : e().isActive({ textAlign: v }));
+const aligned = (v: string) => (objectActive() ? (e().getAttributes(OBJ.find((t) => e().isActive(t))!).align ?? "left") === v : e().isActive({ textAlign: v }));
 
 const namedStyle = (name: "title" | "subtitle" | null) => chain().setParagraph().setParagraphFormat({ styleName: name }).run();
 
@@ -239,7 +243,14 @@ const C: Command[] = [
 
   { id: "ins.footnote", label: "Insert footnote", icon: "Asterisk", group: "References", shortcut: "Ctrl+Alt+F", run: () => proof.newFootnote() },
   { id: "ins.footnoteEdit", label: "Edit footnote", icon: "PenLine", group: "References", run: (a) => proof.editFootnote(a) },
-  { id: "ins.altText", label: "Alt text (describe picture)…", icon: "Captions", group: "Insert", run: () => proof.editAltText(), enabled: () => e().isActive("image") },
+  { id: "ins.altText", label: "Alt text (describe picture)…", icon: "Captions", group: "Insert", run: () => proof.editAltText(), enabled: objectActive },
+  { id: "ins.shapes", label: "Shapes", icon: "Shapes", group: "Insert", run: (a) => (a ? objects.shapesMenu(a) : objects.insertShape("rect")) },
+  { id: "ins.chart", label: "Chart…", icon: "ChartColumn", group: "Insert", run: () => objects.chartDialog() },
+  { id: "ins.equation", label: "Equation…", icon: "Sigma", group: "Insert", shortcut: "Alt+=", run: () => objects.equationDialog() },
+  { id: "ins.editObject", label: "Edit chart, shape or equation…", icon: "PenLine", group: "Insert", run: () => { if (!objects.editObject()) toast("Click a chart, shape or equation first."); }, enabled: () => e().isActive("chart") || e().isActive("shape") || e().isActive("equation") },
+  { id: "ins.wrapLeft", label: "Wrap text: picture on the left", icon: "PanelLeft", group: "Insert", run: () => chain().setObjectWrap("left").run(), enabled: objectActive },
+  { id: "ins.wrapRight", label: "Wrap text: picture on the right", icon: "PanelRight", group: "Insert", run: () => chain().setObjectWrap("right").run(), enabled: objectActive },
+  { id: "ins.wrapNone", label: "Wrap text: none", icon: "AlignJustify", group: "Insert", run: () => chain().setObjectWrap(null).run(), enabled: objectActive },
 
   // Table tools
   { id: "tbl.borders", label: "Table borders", icon: "Grid2x2", group: "Table", run: () => chain().updateAttributes("table", { borders: e().getAttributes("table").borders === false }).run(), active: () => e().isActive("table") && e().getAttributes("table").borders !== false, enabled: () => e().isActive("table") },

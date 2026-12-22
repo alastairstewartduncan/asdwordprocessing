@@ -16,6 +16,10 @@ A Windows word processor with a familiar ribbon layout, Microsoft Word (.docx) s
 - Tables (insert grid, add/delete rows and columns, merge/split, header row), pictures (resizable), links, symbols, dates, horizontal lines.
 - Page setup: A4, Letter, Legal, A5, portrait/landscape, margin presets, one to three columns, page breaks.
 - Headers and footers with page numbers (`{PAGE}` and `{PAGES}`) and an optional different first page.
+- Equations, with buttons for the common pieces and a live preview (Alt+=). They're saved as real Word equations.
+- Charts (column, bar, line, area, pie, doughnut) from typed data, a table in the document or cells pasted from Excel. They're saved as real Word charts with their data.
+- Shapes with text and colours, and text wrapped round pictures, charts and shapes.
+- A picture or logo in the header or footer, on the left, centre or right.
 - Footnotes, and a table of contents with page numbers that keeps itself up to date.
 
 **Files**
@@ -109,7 +113,9 @@ Project layout:
 
 ## Known limitations
 
-- Opening .docx doesn't keep pictures in headers and footers, charts, SmartArt, shapes, equations, text wrapped around pictures, or different page layouts within one document. The app lists what is missing before you save over the original.
+- Opening .docx doesn't keep SmartArt, grouped or unusual shapes, scatter and stock charts, the exact position of floating objects, or different page layouts within one document. The app lists what is missing before you save over the original.
+- Charts, shapes and equations open from Word files in the app's own style, so some detailed styling is lost.
+- OpenDocument and Rich Text files hold charts and shapes as pictures, and Rich Text holds equations as text. Opening these formats loses some formatting, so the app asks before saving over the original.
 - Footnotes show at the end of the document on screen, in print and in PDF. In Word, OpenDocument and Rich Text files they sit at the bottom of the page.
 - In a document with two or three columns, a page break moves to the next column on screen.
 - Page view needs an up-to-date Android System WebView on phones; older ones show one long page.

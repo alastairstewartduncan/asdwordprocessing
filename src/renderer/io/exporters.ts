@@ -2,7 +2,8 @@
 import type { JSONContent } from "@tiptap/core";
 import TurndownService from "turndown";
 import JSZip from "jszip";
-import { themeOf, themeCss, lineFactor, headerText, footerText, blockStyle, DEFAULT_SPACE_AFTER, STYLE_KEYS, PAGE_SIZES_MM, type DocSettings, type ImageInfo, type StyleKey, type TocItem } from "../doc/model";
+import { latexToMathml, latexToText } from "../doc/math";
+import { themeOf, themeCss, lineFactor, hfLayout, blockStyle, DEFAULT_SPACE_AFTER, STYLE_KEYS, PAGE_SIZES_MM, type DocSettings, type ImageInfo, type StyleKey, type TocItem } from "../doc/model";
 import { dataUrlToBytes, escapeXml, firstFont, toHex, toPoints } from "./style-utils";
 
 // ---------- HTML ----------
@@ -164,6 +165,7 @@ export function exportRtf(doc: JSONContent, settings: DocSettings, sizer: (src: 
     nodes
       .map((n) => {
         if (n.type === "hardBreak") return "\\line ";
+        if (n.type === "equation") return `{\\i ${rtfText(latexToText(n.attrs?.latex ?? ""))}}`;
         if (n.type === "footnote") return `{\\super\\chftn}{\\footnote\\pard\\plain\\f${bodyFont}\\fs20{\\super\\chftn} ${rtfText(n.attrs?.text ?? "")}}`;
         if (n.type !== "text" || !n.text) return "";
         const marks = n.marks ?? [];
@@ -196,6 +198,17 @@ export function exportRtf(doc: JSONContent, settings: DocSettings, sizer: (src: 
       .join("");
 
   const align = (n: JSONContent) => ({ center: "\\qc", right: "\\qr", justify: "\\qj" } as Record<string, string>)[n.attrs?.textAlign] ?? "\\ql";
+
+  /** The code for a picture, at a width in pixels (0 for its own). */
+  const picture = (src: string, width: number): string => {
+    const pic = dataUrlToBytes(src);
+    const kind = pic && ({ "image/png": "pngblip", "image/jpeg": "jpegblip", "image/jpg": "jpegblip" } as Record<string, string>)[pic.mime];
+    if (!pic || !kind) return "";
+    const natural = sizer(src) ?? { width: 400, height: 300 };
+    const w96 = Math.min(width || natural.width, (((land ? ph : pw) - m.left - m.right) / 25.4) * 96);
+    const hex = Array.from(pic.bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    return `\\pict\\${kind}\\picw${natural.width}\\pich${natural.height}\\picwgoal${Math.round(w96 * 15)}\\pichgoal${Math.round((w96 / natural.width) * natural.height * 15)} ${hex}`;
+  };
 
   const blocks = (nodes: JSONContent[], indent = 0, prefix?: (i: number) => string): string =>
     nodes
@@ -232,14 +245,10 @@ export function exportRtf(doc: JSONContent, settings: DocSettings, sizer: (src: 
           case "pageBreak":
             return `\\page\n`;
           case "image": {
-            const pic = dataUrlToBytes(n.attrs?.src ?? "");
-            const kind = pic && ({ "image/png": "pngblip", "image/jpeg": "jpegblip", "image/jpg": "jpegblip" } as Record<string, string>)[pic.mime];
-            if (!pic || !kind) return "";
-            const natural = sizer(n.attrs?.src) ?? { width: 400, height: 300 };
-            const w96 = Math.min(Number(n.attrs?.width) || natural.width, (((land ? ph : pw) - m.left - m.right) / 25.4) * 96);
-            const hex = Array.from(pic.bytes, (b) => b.toString(16).padStart(2, "0")).join("");
-            const al = ({ center: "\\qc", right: "\\qr" } as Record<string, string>)[n.attrs?.align] ?? "\\ql";
-            return `{\\pard${al}\\sa${after}{\\pict\\${kind}\\picw${natural.width}\\pich${natural.height}\\picwgoal${Math.round(w96 * 15)}\\pichgoal${Math.round((w96 / natural.width) * natural.height * 15)} ${hex}}\\par}\n`;
+            const code = picture(n.attrs?.src ?? "", Number(n.attrs?.width) || 0);
+            if (!code) return "";
+            const al = ({ center: "\\qc", right: "\\qr" } as Record<string, string>)[n.attrs?.wrap ?? n.attrs?.align] ?? "\\ql";
+            return `{\\pard${al}\\sa${after}{${code}}\\par}\n`;
           }
           case "table": {
             const rows = n.content ?? [];
@@ -277,20 +286,29 @@ export function exportRtf(doc: JSONContent, settings: DocSettings, sizer: (src: 
       .join("");
 
   const body = blocks(doc.content ?? []);
-  const hf = (s: string, kind: "header" | "footer" | "headerf" | "footerf") =>
-    s ? `{\\${kind}\\pard\\qc\\fs18 ${rtfText(s).replace(/\{PAGE\}/g, "{\\field{\\*\\fldinst PAGE}}").replace(/\{PAGES\}/g, "{\\field{\\*\\fldinst NUMPAGES}}")}\\par}\n` : "";
-  const footer = footerText(settings);
-  const firstPage = settings.differentFirst ? `\\titlepg\n${hf(headerText(settings, true), "headerf")}${hf(footerText(settings, true), "footerf")}` : "";
+  const Q = { left: "\\ql", center: "\\qc", right: "\\qr" };
+  const hf = (kind: "header" | "footer", first = false) => {
+    const l = hfLayout(settings, kind, first);
+    const s = l.text;
+    const pic = l.picture ? picture(l.picture.src, (l.picture.width / 25.4) * 96) : "";
+    if (!s && !pic) return "";
+    return `{\\${kind}${first ? "f" : ""}${pic ? `\\pard${Q[l.picture!.align]}{${pic}}\\par` : ""}\\pard${Q[l.align]}\\fs18 ${rtfText(s).replace(/\{PAGE\}/g, "{\\field{\\*\\fldinst PAGE}}").replace(/\{PAGES\}/g, "{\\field{\\*\\fldinst NUMPAGES}}")}\\par}\n`;
+  };
+  const firstPage = settings.differentFirst ? `\\titlepg\n${hf("header", true)}${hf("footer", true)}` : "";
+
+  // How far the header and footer sit from the edge of the paper.
+  const edges = { header: hfLayout(settings, "header"), footer: hfLayout(settings, "footer") };
+  const hfDistance = `\\headery${twip(edges.header.picture ? edges.header.picture.top : m.top * 0.45)}\\footery${twip(edges.footer.picture ? Math.max(2, m.bottom - edges.footer.bottom!) : m.bottom * 0.45)}`;
 
   const fontTable = `{\\fonttbl${w.fonts.map((f, i) => `{\\f${i}\\fnil ${rtfText(f)};}`).join("")}}`;
   const colorTable = `{\\colortbl;${w.colors.map((h) => `\\red${parseInt(h.slice(0, 2), 16)}\\green${parseInt(h.slice(2, 4), 16)}\\blue${parseInt(h.slice(4, 6), 16)};`).join("")}}`;
   return (
     `{\\rtf1\\ansi\\ansicpg1252\\deff${bodyFont}\\uc1\n${fontTable}\n${colorTable}\n` +
     `\\paperw${twip(land ? ph : pw)}\\paperh${twip(land ? pw : ph)}${land ? "\\landscape" : ""}` +
-    `\\margt${twip(m.top)}\\margr${twip(m.right)}\\margb${twip(m.bottom)}\\margl${twip(m.left)}` +
+    `\\margt${twip(m.top)}\\margr${twip(m.right)}\\margb${twip(m.bottom)}\\margl${twip(m.left)}${hfDistance}` +
     `${settings.columns > 1 ? `\\cols${settings.columns}` : ""}\n` +
     `\\f${bodyFont}\\fs${Math.round(t.bodySize * 2)}\n` +
-    hf(settings.header, "header") + hf(footer, "footer") + firstPage +
+    hf("header") + hf("footer") + firstPage +
     body +
     "}"
   );
@@ -322,8 +340,14 @@ export async function exportOdt(doc: JSONContent, settings: DocSettings, sizer: 
   const listTypes = new Set<string>();
   const colStyles = new Map<number, string>(); // width in px -> style name
 
+  const formulas: string[] = [];
+  let floats = "";
   const span = (n: JSONContent): string => {
     if (n.type === "hardBreak") return "<text:line-break/>";
+    if (n.type === "equation") {
+      formulas.push(latexToMathml(n.attrs?.latex ?? "", !!n.attrs?.display).replace(/^<math(?![^>]*xmlns)/, '<math xmlns="http://www.w3.org/1998/Math/MathML"'));
+      return `<draw:frame draw:style-name="Formula" text:anchor-type="as-char"><draw:object xlink:href="./Formula${formulas.length}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>`;
+    }
     if (n.type === "image") return imageFrame(n, true);
     if (n.type === "footnote") {
       const i = ++notes;
@@ -374,7 +398,7 @@ export async function exportOdt(doc: JSONContent, settings: DocSettings, sizer: 
       hpx = (max / wpx) * hpx;
       wpx = max;
     }
-    const frame = `<draw:frame text:anchor-type="${inline ? "as-char" : "paragraph"}" svg:width="${(wpx / 96).toFixed(3)}in" svg:height="${(hpx / 96).toFixed(3)}in"><draw:image xlink:href="${path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>`;
+    const frame = `<draw:frame${inline ? "" : ` draw:style-name="Wrap${n.attrs?.wrap}"`} text:anchor-type="${inline ? "as-char" : "paragraph"}" svg:width="${(wpx / 96).toFixed(3)}in" svg:height="${(hpx / 96).toFixed(3)}in"><draw:image xlink:href="${path}" xlink:type="simple" xlink:show="embed" xlink:actuate="onLoad"/></draw:frame>`;
     return frame;
   };
 
@@ -393,9 +417,11 @@ export async function exportOdt(doc: JSONContent, settings: DocSettings, sizer: 
     if (!name) paraStyles.set(key, (name = `P${paraStyles.size + 1}`));
     return name;
   };
+  /** Pictures with text round them belong to the next paragraph. */
+  const takeFloats = () => { const f = floats; floats = ""; return f; };
   const para = (n: JSONContent, base = "Standard") => {
     const named = n.attrs?.styleName === "title" ? "Title" : n.attrs?.styleName === "subtitle" ? "Subtitle" : base;
-    return `<text:p text:style-name="${paraStyle(n, named)}">${(n.content ?? []).map(span).join("")}</text:p>`;
+    return `<text:p text:style-name="${paraStyle(n, named)}">${takeFloats()}${(n.content ?? []).map(span).join("")}</text:p>`;
   };
 
   const blocks = (nodes: JSONContent[], base = "Standard"): string =>
@@ -406,7 +432,7 @@ export async function exportOdt(doc: JSONContent, settings: DocSettings, sizer: 
             return para(n, base);
           case "heading": {
             const lvl = n.attrs?.level ?? 1;
-            return `<text:h text:style-name="${paraStyle(n, `Heading_20_${lvl}`)}" text:outline-level="${lvl}">${(n.content ?? []).map(span).join("")}</text:h>`;
+            return `<text:h text:style-name="${paraStyle(n, `Heading_20_${lvl}`)}" text:outline-level="${lvl}">${takeFloats()}${(n.content ?? []).map(span).join("")}</text:h>`;
           }
           case "blockquote":
             return blocks(n.content ?? [], "Quotations");
@@ -425,6 +451,7 @@ export async function exportOdt(doc: JSONContent, settings: DocSettings, sizer: 
           case "pageBreak":
             return `<text:p text:style-name="PageBreak"/>`;
           case "image":
+            if (n.attrs?.wrap) { floats += imageFrame(n, false); return ""; }
             return `<text:p text:style-name="${({ center: "Center", right: "Right" } as Record<string, string>)[n.attrs?.align] ?? "Standard"}">${imageFrame(n, true)}</text:p>`;
           case "table": {
             const rows = n.content ?? [];
@@ -437,7 +464,7 @@ export async function exportOdt(doc: JSONContent, settings: DocSettings, sizer: 
             };
             const total = widths?.reduce((a, w) => a + w, 0);
             if (total) tableWidths.add(total);
-            return `<table:table table:style-name="${total ? `Tbl${total}` : "Tbl"}">${widths ? widths.map(column).join("") : `<table:table-column table:number-columns-repeated="${cols}"/>`}${rows
+            return `${settle()}<table:table table:style-name="${total ? `Tbl${total}` : "Tbl"}">${widths ? widths.map(column).join("") : `<table:table-column table:number-columns-repeated="${cols}"/>`}${rows
               .map(
                 (r) =>
                   `<table:table-row>${(r.content ?? [])
@@ -467,7 +494,8 @@ export async function exportOdt(doc: JSONContent, settings: DocSettings, sizer: 
       })
       .join("");
 
-  const body = blocks(doc.content ?? []);
+  const settle = () => (floats ? `<text:p text:style-name="Standard">${takeFloats()}</text:p>` : "");
+  const body = blocks(doc.content ?? []) + settle();
   const NS =
     'xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0" xmlns:style="urn:oasis:names:tc:opendocument:xmlns:style:1.0" ' +
     'xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0" xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0" ' +
@@ -497,7 +525,23 @@ export async function exportOdt(doc: JSONContent, settings: DocSettings, sizer: 
   const mg = settings.page.margins;
   const hfText = (s: string) =>
     escapeXml(s).replace(/\{PAGE\}/g, '<text:page-number text:select-page="current"/>').replace(/\{PAGES\}/g, "<text:page-count/>");
-  const footer = footerText(settings);
+  const hfPart = (kind: "header" | "footer", first = false) => {
+    const l = hfLayout(settings, kind, first);
+    if (!l.text && !l.picture && !settings.differentFirst) return "";
+    const tag = `style:${kind}${first ? "-first" : ""}`;
+    const style = { left: "HFL", center: "HF", right: "HFR" };
+    const pic = l.picture ? `<text:p text:style-name="${style[l.picture.align]}">${imageFrame({ attrs: { src: l.picture.src, width: (l.picture.width / 25.4) * 96 } }, true)}</text:p>` : "";
+    return `<${tag}>${pic}${l.text || !pic ? `<text:p text:style-name="${style[l.align]}">${hfText(l.text)}</text:p>` : ""}</${tag}>`;
+  };
+  // OpenDocument puts headers inside the page margin, so the margin is shared between the two.
+  const space = (kind: "header" | "footer") => {
+    const area = kind === "header" ? mg.top : mg.bottom;
+    if (!hfPart(kind)) return { edge: area, height: 0 };
+    const l = hfLayout(settings, kind);
+    const edge = Math.round((l.picture ? (kind === "header" ? l.picture.top : Math.max(2, area - l.bottom!)) : area * 0.45) * 10) / 10;
+    return { edge, height: Math.round((area - edge) * 10) / 10 };
+  };
+  const room = { header: space("header"), footer: space("footer") };
   const named = (key: StyleKey) => {
     const st = blockStyle(t, key);
     const l = key[0] === "h" ? key[1] : "";
@@ -518,11 +562,13 @@ ${STYLE_KEYS.map(named).join("")}
 <style:style style:name="Horizontal_20_Line" style:display-name="Horizontal Line" style:family="paragraph"><style:paragraph-properties fo:border-bottom="0.5pt solid #999999" fo:padding="0in"/></style:style>
 ${[1, 2, 3, 4].map((l) => `<style:style style:name="Contents_${l}" style:family="paragraph" style:parent-style-name="Standard"><style:paragraph-properties fo:margin-left="${((l - 1) * 0.25).toFixed(2)}in"/></style:style>`).join("")}
 <style:style style:name="HF" style:family="paragraph"><style:paragraph-properties fo:text-align="center"/><style:text-properties fo:font-size="9pt" fo:color="#666666"/></style:style>
+<style:style style:name="HFL" style:family="paragraph" style:parent-style-name="HF"><style:paragraph-properties fo:text-align="start"/></style:style><style:style style:name="HFR" style:family="paragraph" style:parent-style-name="HF"><style:paragraph-properties fo:text-align="end"/></style:style>
+<style:style style:name="Formula" style:family="graphic"><style:graphic-properties style:vertical-pos="middle" style:vertical-rel="text"/></style:style>${["left", "right"].map((s) => `<style:style style:name="Wrap${s}" style:family="graphic"><style:graphic-properties style:wrap="${s === "left" ? "right" : "left"}" style:horizontal-pos="${s}" style:horizontal-rel="paragraph" style:vertical-pos="top" style:vertical-rel="paragraph" fo:margin-${s === "left" ? "right" : "left"}="0.15in" fo:margin-bottom="0.06in"/></style:style>`).join("")}
 </office:styles>
 <office:automatic-styles>
-<style:page-layout style:name="PL"><style:page-layout-properties fo:page-width="${land ? ph : pw}mm" fo:page-height="${land ? pw : ph}mm" style:print-orientation="${land ? "landscape" : "portrait"}" fo:margin-top="${mg.top}mm" fo:margin-right="${mg.right}mm" fo:margin-bottom="${mg.bottom}mm" fo:margin-left="${mg.left}mm">${settings.columns > 1 ? `<style:columns fo:column-count="${settings.columns}" fo:column-gap="0.5in"/>` : ""}</style:page-layout-properties></style:page-layout>
+<style:page-layout style:name="PL"><style:page-layout-properties fo:page-width="${land ? ph : pw}mm" fo:page-height="${land ? pw : ph}mm" style:print-orientation="${land ? "landscape" : "portrait"}" fo:margin-top="${room.header.edge}mm" fo:margin-right="${mg.right}mm" fo:margin-bottom="${room.footer.edge}mm" fo:margin-left="${mg.left}mm">${settings.columns > 1 ? `<style:columns fo:column-count="${settings.columns}" fo:column-gap="0.5in"/>` : ""}</style:page-layout-properties>${(["header", "footer"] as const).map((k) => (room[k].height ? `<style:${k}-style><style:header-footer-properties fo:min-height="${room[k].height}mm" fo:margin-${k === "header" ? "bottom" : "top"}="0mm"/></style:${k}-style>` : "")).join("")}</style:page-layout>
 </office:automatic-styles>
-<office:master-styles><style:master-page style:name="Standard" style:page-layout-name="PL">${settings.header || settings.differentFirst ? `<style:header><text:p text:style-name="HF">${hfText(settings.header)}</text:p></style:header>` : ""}${settings.differentFirst ? `<style:header-first><text:p text:style-name="HF">${hfText(headerText(settings, true))}</text:p></style:header-first>` : ""}${footer || settings.differentFirst ? `<style:footer><text:p text:style-name="HF">${hfText(footer)}</text:p></style:footer>` : ""}${settings.differentFirst ? `<style:footer-first><text:p text:style-name="HF">${hfText(footerText(settings, true))}</text:p></style:footer-first>` : ""}</style:master-page></office:master-styles>
+<office:master-styles><style:master-page style:name="Standard" style:page-layout-name="PL">${hfPart("header")}${settings.differentFirst ? hfPart("header", true) : ""}${hfPart("footer")}${settings.differentFirst ? hfPart("footer", true) : ""}</style:master-page></office:master-styles>
 </office:document-styles>`;
 
   const meta = `<?xml version="1.0" encoding="UTF-8"?><office:document-meta ${NS}><office:meta><meta:generator>A.S.D Wordprocessing</meta:generator><dc:title>${escapeXml(settings.title)}</dc:title><dc:creator>${escapeXml(settings.author)}</dc:creator></office:meta></office:document-meta>`;
@@ -531,6 +577,7 @@ ${[1, 2, 3, 4].map((l) => `<style:style style:name="Contents_${l}" style:family=
   zip.file("styles.xml", styles);
   zip.file("meta.xml", meta);
   for (const img of images) zip.file(img.path, img.bytes);
+  formulas.forEach((f, i) => zip.file(`Formula${i + 1}/content.xml`, `<?xml version="1.0" encoding="UTF-8"?>${f}`));
   zip.file(
     "META-INF/manifest.xml",
     `<?xml version="1.0" encoding="UTF-8"?><manifest:manifest xmlns:manifest="urn:oasis:names:tc:opendocument:xmlns:manifest:1.0" manifest:version="1.3">` +
@@ -538,6 +585,7 @@ ${[1, 2, 3, 4].map((l) => `<style:style style:name="Contents_${l}" style:family=
       `<manifest:file-entry manifest:full-path="content.xml" manifest:media-type="text/xml"/>` +
       `<manifest:file-entry manifest:full-path="styles.xml" manifest:media-type="text/xml"/>` +
       `<manifest:file-entry manifest:full-path="meta.xml" manifest:media-type="text/xml"/>` +
+      formulas.map((_f, i) => `<manifest:file-entry manifest:full-path="Formula${i + 1}/" manifest:media-type="application/vnd.oasis.opendocument.formula"/><manifest:file-entry manifest:full-path="Formula${i + 1}/content.xml" manifest:media-type="text/xml"/>`).join("") +
       images.map((i) => `<manifest:file-entry manifest:full-path="${i.path}" manifest:media-type="${i.mime}"/>`).join("") +
       `</manifest:manifest>`,
   );

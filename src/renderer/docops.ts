@@ -5,7 +5,9 @@ import { EditorState } from "@tiptap/pm/state";
 import type { SaveFormat } from "../shared/types";
 import { SAVE_IN_PLACE } from "../shared/formats";
 import { S, docKey } from "./state";
-import { defaultDocSettings, footerText, headerText, themeOf, type DocSettings, type ImageInfo, type TocItem } from "./doc/model";
+import { defaultDocSettings, hfLayout, hfPictures, themeOf, type DocSettings, type ImageInfo, type TocItem } from "./doc/model";
+import { chartAlt, chartSvg, parseChart, parseShape, shapeSvg, svgUrl } from "./doc/graphics";
+import { latexToText } from "./doc/math";
 import { exportDocx } from "./io/docx-export";
 import { exportHtml, exportMarkdown, exportOdt, exportRtf } from "./io/exporters";
 import { docxToDotx, exportEpub } from "./io/export-extra";
@@ -31,34 +33,39 @@ function loadSize(src: string): Promise<void> {
   });
 }
 
-async function ensureImageSizes(doc: JSONContent) {
+async function ensureImageSizes(doc: JSONContent, settings: DocSettings) {
   const srcs: string[] = [];
   const walk = (n: JSONContent) => {
     if (n.type === "image" && n.attrs?.src) srcs.push(n.attrs.src);
     n.content?.forEach(walk);
   };
   walk(doc);
-  await Promise.all(srcs.map(loadSize));
+  await Promise.all([...srcs, ...hfPictures(settings).map((p) => p.src)].map(loadSize));
 }
 
+const OFFICE_IMAGE = /^data:image\/(png|jpe?g|gif|bmp)[;,]/i;
+
 /** Office formats can't hold every picture type (WebP, SVG…), so those are saved as PNG. */
-async function officeImages(doc: JSONContent): Promise<JSONContent> {
+async function officeImages(doc: JSONContent, settings: DocSettings): Promise<{ json: JSONContent; doc: DocSettings }> {
   const png = new Map<string, string>();
   const find = (n: JSONContent) => {
     const src = n.type === "image" ? String(n.attrs?.src ?? "") : "";
-    if (src && !/^data:image\/(png|jpe?g|gif|bmp)[;,]/i.test(src)) png.set(src, "");
+    if (src && !OFFICE_IMAGE.test(src)) png.set(src, "");
     n.content?.forEach(find);
   };
   find(doc);
-  if (!png.size) return doc;
+  for (const p of hfPictures(settings)) if (!OFFICE_IMAGE.test(p.src)) png.set(p.src, "");
+  if (!png.size) return { json: doc, doc: settings };
   await Promise.all([...png.keys()].map((src) => new Promise<void>((done) => {
     const img = new Image();
     img.crossOrigin = "anonymous";
     img.onload = () => {
       try {
         const c = document.createElement("canvas");
-        c.width = img.naturalWidth || 400;
-        c.height = img.naturalHeight || 300;
+        // Drawings have no pixels of their own, so they're made large enough to print sharply.
+        const k = /^data:image\/svg/i.test(src) ? 3 : 1;
+        c.width = (img.naturalWidth || 400) * k;
+        c.height = (img.naturalHeight || 300) * k;
         c.getContext("2d")!.drawImage(img, 0, 0, c.width, c.height);
         png.set(src, c.toDataURL("image/png"));
       } catch {
@@ -74,7 +81,20 @@ async function officeImages(doc: JSONContent): Promise<JSONContent> {
     ...(n.type === "image" && png.get(n.attrs?.src) ? { attrs: { ...n.attrs, src: png.get(n.attrs!.src) } } : {}),
     ...(n.content ? { content: n.content.map(swap) } : {}),
   });
-  return swap(doc);
+  const hf = (p: DocSettings["headerPicture"]) => (p && png.get(p.src) ? { ...p, src: png.get(p.src)! } : p);
+  return { json: swap(doc), doc: { ...settings, headerPicture: hf(settings.headerPicture), footerPicture: hf(settings.footerPicture), firstHeaderPicture: hf(settings.firstHeaderPicture), firstFooterPicture: hf(settings.firstFooterPicture) } };
+}
+
+/** Charts and shapes become pictures in formats that have no way to hold them. */
+function drawObjects(n: JSONContent): JSONContent {
+  const a = n.attrs ?? {};
+  if (n.type === "chart" || n.type === "shape") {
+    const json = JSON.stringify(a.data);
+    const chart = n.type === "chart" ? parseChart(json) : null;
+    const src = svgUrl(chart ? chartSvg(chart, a.width, a.height) : shapeSvg(parseShape(json), a.width, a.height));
+    return { type: "image", attrs: { src, width: a.width, height: a.height, align: a.align, wrap: a.wrap, alt: a.alt || (chart ? chartAlt(chart) : "") } };
+  }
+  return n.content ? { ...n, content: n.content.map(drawObjects) } : n;
 }
 
 const sizer = (src: string) => imageSizes.get(src);
@@ -142,6 +162,7 @@ export async function openDocument(path?: string) {
       doc.pageNumbers = /\{PAGE\}/.test(result.footer);
     }
     if (result.differentFirst) Object.assign(doc, { differentFirst: true, firstHeader: result.firstHeader, firstFooter: result.firstFooter });
+    Object.assign(doc, result.extras);
     if (result.columns) doc.columns = result.columns;
     if (result.theme) doc.custom = result.theme;
     doc.title = file.name.replace(/\.[^.]+$/, "");
@@ -165,8 +186,9 @@ export async function openDocument(path?: string) {
 // ---------- serialise ----------
 
 export async function serialise(format: SaveFormat, json: JSONContent = S.editor.getJSON(), doc: DocSettings = S.doc): Promise<{ data: string; encoding: "base64" | "utf8" }> {
-  if (/^(docx|dotx|odt|rtf)$/.test(format)) json = await officeImages(json);
-  await ensureImageSizes(json);
+  if (/^(odt|rtf)$/.test(format)) json = drawObjects(json);
+  if (/^(docx|dotx|odt|rtf)$/.test(format)) ({ json, doc } = await officeImages(json, doc));
+  await ensureImageSizes(json, doc);
   switch (format) {
     case "docx":
       return { data: await exportDocx(json, doc, sizer), encoding: "base64" };
@@ -208,6 +230,9 @@ function textFor(json: JSONContent) {
   const node = S.editor.schema.nodeFromJSON(json);
   const notes: string[] = [];
   const text = node.textBetween(0, node.content.size, "\n\n", (leaf) => {
+    if (leaf.type.name === "equation") return latexToText(leaf.attrs.latex);
+    if (leaf.type.name === "chart") return `[${chartAlt(leaf.attrs.data)}]`;
+    if (leaf.type.name === "shape") return leaf.attrs.data.text;
     if (leaf.type.name === "footnote") return `[${notes.push(leaf.attrs.text)}]`;
     if (leaf.type.name === "tableOfContents") return ["Contents", ...leaf.attrs.items.map((i: TocItem) => `${"  ".repeat(i.level - 1)}${i.text}${i.page ? ` … ${i.page}` : ""}`)].join("\n");
     return "\n";
@@ -294,7 +319,21 @@ export function applyPrintCss() {
   const content = (text: string) =>
     text.split(/(\{PAGES?\})/).filter(Boolean).map((t) => (t === "{PAGE}" ? "counter(page)" : t === "{PAGES}" ? "counter(pages)" : quote(t))).join(" ") || "none";
   const font = `font: 9pt ${quote(themeOf(S.doc).bodyFont)}, sans-serif; color: #666; white-space: pre;`;
-  const boxes = (first: boolean) => `@top-center { content: ${content(headerText(S.doc, first))}; ${font} } @bottom-center { content: ${content(footerText(S.doc, first))}; ${font} }`;
+  const box = (kind: "header" | "footer", first: boolean) => {
+    const l = hfLayout(S.doc, kind, first);
+    const x = l.picture;
+    const at = (side: string) => `@${kind === "header" ? "top" : "bottom"}-${side}`;
+    // Pictures are drawn as the background of their margin box, which allows a set size.
+    const pic = x ? `background: url("${x.src}") no-repeat ${x.align} ${x.top}mm / ${x.width}mm ${x.height}mm;` : "";
+    const under = l.textTop !== undefined;
+    // Boxes the first page doesn't use are emptied, or they'd show the other pages' text.
+    return ["left", "center", "right"].map((side) => {
+      const text = l.text && side === l.align, art = !!x && side === x.align;
+      if (!text && !art) return first ? `${at(side)} { content: none; }` : "";
+      return `${at(side)} { content: ${text ? content(l.text) : '""'}; ${font} ${art ? pic : "background: none;"} ${art && !text ? `width: ${x.width}mm;` : ""} ${text && under ? `min-width: ${x!.width}mm; vertical-align: top; padding-top: ${l.textTop}mm;` : "padding-top: 0; vertical-align: middle;"} text-align: ${side}; }`;
+    }).join(" ");
+  };
+  const boxes = (first: boolean) => `${box("header", first)} ${box("footer", first)}`;
   style.textContent =
     `@page { size: ${p.size} ${p.orientation}; margin: ${p.margins.top}mm ${p.margins.right}mm ${p.margins.bottom}mm ${p.margins.left}mm; ${boxes(false)} }` +
     (S.doc.differentFirst ? ` @page :first { ${boxes(true)} }` : "");
